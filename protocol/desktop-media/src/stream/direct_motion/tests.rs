@@ -1218,7 +1218,14 @@ fn a_desktop_pointers_moves_and_clicks_leave_in_their_order() {
 #[test]
 fn scroll_speed_scales_what_the_pc_is_sent() {
     let late = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    for (speed, turned) in [(100, -20.0), (25, -5.0), (300, -60.0), (0, -2.0)] {
+    // Every turn comes to whole clicks: the test's PC takes no smaller ones.
+    for (speed, y, turned) in [
+        (100, -20.0, -20.0),
+        (25, -20.0, -5.0),
+        (300, -20.0, -60.0),
+        (1, -200.0, -2.0),
+        (0, -200.0, -2.0),
+    ] {
         let shared = test_shared(true);
         lock(&shared.frozen).rules = Some(Rules {
             clicks: PRESENTING.clicks.map(|clicks| ClickRules {
@@ -1231,7 +1238,7 @@ fn scroll_speed_scales_what_the_pc_is_sent() {
             wheel: SDL_MouseWheelEvent {
                 r#type: SDL_EVENT_MOUSE_WHEEL,
                 which: SDL_MouseID(7),
-                y: -20.0,
+                y,
                 ..Default::default()
             },
         };

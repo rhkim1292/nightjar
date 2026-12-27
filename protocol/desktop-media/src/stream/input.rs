@@ -215,7 +215,7 @@ pub(super) fn send_wheel(
 /// What Scroll speed multiplies a wheel turn by; a value from a hand-edited file stays in the
 /// slider's range.
 pub(super) fn scroll_factor(scroll_speed: u32) -> f64 {
-    f64::from(scroll_speed.clamp(10, 300)) / 100.0
+    f64::from(scroll_speed.clamp(1, 300)) / 100.0
 }
 
 impl Streaming {
