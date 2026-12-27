@@ -379,6 +379,8 @@ pub struct ClickRules {
     pub nav_buttons: bool,
     /// A Mac's wheel stays vertical while Shift is held (the setting of that name).
     pub shift_wheel_vertical: bool,
+    /// Scroll speed, in percent.
+    pub scroll_speed: u32,
     /// Desktop pointer mode: where the picture is, so the pointer's positions leave from the
     /// filter as well. None with a relative pointer, whose motion always does.
     pub(super) pointer: Option<PointerMap>,
@@ -1127,9 +1129,10 @@ unsafe fn route_with_now<I: InputSink>(
                     shared.unsent_motion.load(Ordering::Acquire),
                 )?;
                 if kind == SDL_EVENT_MOUSE_WHEEL {
+                    let (vertical, speed) = (clicks.shift_wheel_vertical, clicks.scroll_speed);
                     shared
                         .input
-                        .with_input(|q| send_wheel(&event.wheel, clicks.shift_wheel_vertical, q));
+                        .with_input(|q| send_wheel(&event.wheel, vertical, speed, q));
                 } else if let Some(button) =
                     mouse_button_code(event.button.button, clicks.nav_buttons)
                 {
@@ -2415,6 +2418,7 @@ mod sc26_warp_echo_tests {
             clicks: Some(ClickRules {
                 nav_buttons: true,
                 shift_wheel_vertical: false,
+                scroll_speed: 100,
                 pointer: None,
             }),
             ..Default::default()

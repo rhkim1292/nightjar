@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 /// Total Android settings rows documented in `settings.toml`.
 pub const ANDROID_SETTING_COUNT: usize = 233;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 193;
+pub const DESKTOP_SETTING_COUNT: usize = 194;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -1180,6 +1180,7 @@ pub const DESKTOP_SEARCH_WORDS: &[(&str, &[&str])] = &[
         &["relative mouse", "captured mouse", "mouse stuck", "camera spins", "remote desktop"],
     ),
     ("mouse_speed", &["mouse sensitivity", "cursor speed", "pointer speed", "dpi"]),
+    ("scroll_speed", &["scroll sensitivity", "scrolling speed", "trackpad scroll", "wheel speed"]),
     ("swap_macos_modifiers", &["cmd key", "command key"]),
     ("shift_wheel_vertical", &["shift scroll", "horizontal scroll", "scroll wheel"]),
     ("raw_mouse", &["pointer acceleration", "mouse acceleration", "raw mouse", "raw input"]),

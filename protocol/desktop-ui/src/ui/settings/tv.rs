@@ -46,6 +46,7 @@ const HIDDEN: &[&str] = &[
     // Mouse & keyboard (Mouse mode, Mouse speed, the side buttons and Send system keys apply on
     // webOS TVs too)
     "pointer_region_lock",
+    "scroll_speed",
     "clipboard_sync",
     "native_touchpad",
     "stream_hotkeys",
@@ -153,6 +154,7 @@ const APPLE_TV_HIDDEN: &[&str] = &[
     "disable_ui_gamepad",
     "mouse_mode",
     "mouse_speed",
+    "scroll_speed",
     "keyboard_follows_text_fields",
     "clipboard_sync",
     "capture_system_keys",

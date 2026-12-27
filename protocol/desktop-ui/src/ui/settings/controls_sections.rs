@@ -173,6 +173,25 @@ pub(super) fn draw_controls_sections(
         ui,
         s,
         rows,
+        &["scroll_speed"],
+        "Scroll speed",
+        "How far the PC scrolls when you turn the mouse wheel or swipe with two fingers on a trackpad. Lower it if scrolling is too fast.",
+        |ui, s| {
+            slider(
+                ui,
+                &mut s.scroll_speed,
+                10..=300,
+                5.0,
+                percent,
+                |rail| rail,
+                |field| field.suffix("%"),
+            )
+        },
+    );
+    setting_row(
+        ui,
+        s,
+        rows,
         &["mouse_nav_buttons"],
         "Mouse back/forward buttons",
         "Forward side Back and Forward mouse buttons to the PC.",
