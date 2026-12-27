@@ -1264,7 +1264,6 @@ impl Launcher {
             shown: true,
             more: self.settings_view.more,
             mains: 0,
-            past_fold: false,
             folded: 0,
             fold: None,
             fold_at: None,
