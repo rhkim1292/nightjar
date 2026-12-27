@@ -30,6 +30,7 @@ import androidx.core.graphics.ColorUtils;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
 import com.limelight.R;
+import com.limelight.preferences.ControllerMapLayers;
 import com.limelight.binding.input.ControllerAxisMap;
 import com.limelight.binding.input.ControllerTestModel;
 import com.limelight.nvstream.input.ControllerPacket;
@@ -219,6 +220,8 @@ public final class ControllerStudioCardView extends FrameLayout {
     private android.widget.TextView testWords;
     private RumbleBackend rumbleBackend = new PlatformRumbleBackend();
     @Nullable private InputDevice explicitRumbleDevice;
+    private boolean usbSelected;
+    @Nullable private Runnable usbRumble;
     private boolean hardwareRumbleActive;
     private final Runnable stopHardwareRumbleTask = this::stopHardwareRumble;
 
@@ -273,13 +276,23 @@ public final class ControllerStudioCardView extends FrameLayout {
         updateInput();
     }
 
-    public void showUsbMappings(int vendorId, int productId) {
+    /** USB output and its stop timer belong to the tester, just like its individual motor buttons. */
+    public void showUsbMappings(int vendorId, int productId, @Nullable Runnable rumble) {
+        usbSelected = true;
+        usbRumble = rumble;
         input.selectUsb(vendorId, productId);
         refreshRumbleButtonState();
         updateInput();
     }
 
+    /** Previews what a stream of this PC or game gets, instead of the main mapping. */
+    public void setMapScope(ControllerMapLayers.Scope scope) {
+        input.mapScope = scope;
+    }
+
     public void showMappings(String deviceKey) {
+        usbSelected = false;
+        usbRumble = null;
         input.reload(deviceKey);
         refreshRumbleButtonState();
         updateInput();
@@ -335,13 +348,13 @@ public final class ControllerStudioCardView extends FrameLayout {
     /** Refreshes the Rumble Test button label and accessibility state after controller changes. */
     public void refreshRumbleButtonState() {
         InputDevice target = resolveRumbleDevice();
-        boolean supported = target != null && rumbleBackend.supportsRumble(target);
+        boolean supported = usbRumble != null || target != null && rumbleBackend.supportsRumble(target);
         rumbleButton.setText(supported
                 ? R.string.controller_studio_rumble_test
                 : R.string.controller_studio_rumble_visual_only);
         if (supported) {
             rumbleButton.setContentDescription(getResources().getString(R.string.controller_studio_rumble_test));
-        } else if (target != null) {
+        } else if (usbSelected || target != null) {
             rumbleButton.setContentDescription(
                     getResources().getString(R.string.controller_studio_rumble_unsupported_a11y));
         } else {
@@ -364,6 +377,7 @@ public final class ControllerStudioCardView extends FrameLayout {
 
     @Nullable
     private InputDevice resolveRumbleDevice() {
+        if (usbSelected) return null;
         if (explicitRumbleDevice != null && !explicitRumbleDevice.isVirtual()) {
             return explicitRumbleDevice;
         }
@@ -393,7 +407,9 @@ public final class ControllerStudioCardView extends FrameLayout {
         rumbleEndMs = now + RUMBLE_DURATION_MS;
         refreshRumbleButtonState();
         InputDevice target = resolveRumbleDevice();
-        if (target != null && rumbleBackend.vibrate(target, HARDWARE_RUMBLE_MS)) {
+        if (usbRumble != null) {
+            usbRumble.run();
+        } else if (target != null && rumbleBackend.vibrate(target, HARDWARE_RUMBLE_MS)) {
             hardwareRumbleActive = true;
             postDelayed(stopHardwareRumbleTask, HARDWARE_RUMBLE_MS + 40L);
         } else {

@@ -32,6 +32,7 @@ import com.limelight.binding.video.DiscardingDecoderRenderer;
 import com.limelight.binding.video.DisplayCapsReporter;
 import com.limelight.binding.video.FramePacingPolicy;
 import com.limelight.binding.video.RefreshSwitchMonitor;
+import com.limelight.console.GameClips;
 import com.limelight.console.OpenPlay;
 import com.limelight.nativeapi.NativeApiClient;
 import com.limelight.nvstream.av.audio.AudioRenderer;
@@ -43,6 +44,7 @@ import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarPolicyJni;
 import com.limelight.nvstream.jni.NightjarSessionJni;
+import com.limelight.preferences.ControllerMapLayers;
 import com.limelight.preferences.ControllersChoice;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.ui.ConnectingScreen;
@@ -72,6 +74,7 @@ final class GameConnection {
     volatile Bitmap menuCover;
     HostLossWatch hostLossWatch;
     private Runnable openPlaySettled;
+    private GameClips.Session clips;
     volatile boolean streamFailed;
     /** The stream did not start, or ended with an error: no stream tip follows it. */
     private volatile boolean endedWithError;
@@ -179,6 +182,7 @@ final class GameConnection {
                 transport,
                 // Also for the side that is left when the other ends: what that PC copied may still be here.
                 game instanceof GameSplitSide);
+        if (game.background.held()) game.clipboardSync.pauseForAppSwitch();
         game.clipboardSync.connectionStarted(game.hasWindowFocus());
     }
 
@@ -345,6 +349,7 @@ final class GameConnection {
                 text -> game.messages.alert(text, Toast.LENGTH_LONG), SystemClock::elapsedRealtime);
         game.streamDvr.setOnChange(game.menuActions::refreshStreamMenu);
         game.streamDvr.start();
+        if (clips == null && !(game instanceof GameSplitSide)) clips = GameClips.begin(game.conn, game.app);
     }
 
     private void startStreamGuests() {
@@ -401,6 +406,7 @@ final class GameConnection {
     }
 
     void stopConnection() {
+        game.background.stopping();
         if (game.conn != null) {
             ComputerDetails details = game.conn.getHostDetails();
             if (details != null && details.uuid != null) {
@@ -476,6 +482,9 @@ final class GameConnection {
             if (game.lifecycle.microphoneMutedForReconnect()) game.getIntent().putExtra(Game.EXTRA_MICROPHONE_MUTED, true);
             UiHelper.notifyStreamEnded(game);
             com.limelight.nvstream.NvConnection stoppingConn = game.conn;
+            GameClips.Session played = clips;
+            int expected = game.streamDvr == null ? 0 : game.streamDvr.expectedAtStop();
+            clips = null;
             Thread stopping = new Thread(() -> {
                 if (pendingSleepSuspend != null) {
                     try {
@@ -495,6 +504,7 @@ final class GameConnection {
                     LimeLog.warning("SteamControllerBle: restore writes still running when the stream stopped");
                 }
                 stoppingConn.stop();
+                if (played != null) played.ended(expected);
             }, "Stop stream");
             game.connectionStopThread = stopping;
             stopping.start();
@@ -650,6 +660,7 @@ final class GameConnection {
             }
             dropConnectingCover();
             game.connected = true;
+            GameClips.streamStarted();
             if (game.getIntent().getBooleanExtra(SplitScreen.EXTRA_OPEN_SETUP, false)) {
                 game.getIntent().removeExtra(SplitScreen.EXTRA_OPEN_SETUP);
                 game.menuActions.showSplitScreen();
@@ -692,6 +703,8 @@ final class GameConnection {
                     ? game.app.getAppId() : game.conn.getHostDetails().runningGameId;
             game.recoveryAppUuid = game.app.getControl() == NvApp.Control.NONE
                     ? game.app.getAppUuid() : game.conn.getHostDetails().runningGameUuid;
+            game.controllerHandler.setMapScope(ControllerMapLayers.Scope.played(
+                    game.getIntent().getStringExtra(Game.EXTRA_PC_UUID), game.app, game.conn.getHostDetails()));
             game.touchInput.updateGameTouchProfile();
             game.magnifier.onStreamReady();
             game.controllerHandler.resendControllerArrivals();
@@ -874,6 +887,10 @@ final class GameConnection {
         game.videoSurface = surface;
         game.appSurfaceFrameRateVote = null;
         game.surfaceCreated = true;
+        if (!game.background.attachSurface(surface)) {
+            game.streamRecovery.resumeStoppedStreamIfNeeded();
+            return;
+        }
         if (game.streamRecovery.resumeStoppedStreamIfNeeded()) return;
         game.videoOutput.updatePlaybackState();
         LimeLog.info("Video surface: SurfaceView, pacing: " + game.prefConfig.framePacing);
@@ -883,10 +900,12 @@ final class GameConnection {
 
     void destroyVideoSurface() {
         if (!game.surfaceCreated) return;
+        boolean parked = game.background.detachSurface();
         game.surfaceCreated = false;
         game.videoSurface = null;
         game.appSurfaceFrameRateVote = null;
         game.videoOutput.updatePlaybackState();
+        if (parked) return;
         if (game.attemptedConnection && game.decoderRenderer != null) game.decoderRenderer.prepareForStop();
         if (game.exiting) {
             return;

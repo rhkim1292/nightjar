@@ -98,6 +98,17 @@ pub(in crate::ui) fn preset_section(section: &str) -> bool {
         })
 }
 
+/// The highest layer that sets anything of the Controller section, whose rows the page of a game's
+/// settings shows. Controller remaps are kept apart from these.
+pub(in crate::ui) fn controller_source(
+    profile: Option<&crate::config::Profile>,
+    pc: Option<&Overrides>,
+    game: Option<&Overrides>,
+) -> crate::config::Source {
+    let keys = SECTION_KEYS[section_index(en("Controller"))].concat();
+    crate::config::source(&keys, profile, pc, game)
+}
+
 /// What a preset sets, Android's `StreamPreset.apply` on the desktop's settings. The codec, HDR
 /// and 4:4:4 choices stay as they are.
 pub(in crate::ui) fn apply_preset(s: &mut Settings, preset: Preset) {
@@ -173,6 +184,31 @@ pub(super) fn no_results(ui: &mut Ui, query: &str) -> Option<NoResults> {
         chosen
     })
     .inner
+}
+
+/// What "Customized only" says with nothing to list. A PC's, game's or profile's page says above
+/// that it uses the main settings.
+pub(super) fn nothing_customized(ui: &mut Ui, layered: bool) {
+    ui.add_space(space::XXL);
+    ui.vertical_centered(|ui| {
+        if !layered {
+            ui.label(
+                RichText::new(tr("All settings are at their defaults"))
+                    .font(semibold(text::CARD_TITLE))
+                    .color(ON_SURFACE),
+            );
+            ui.add_space(space::XS);
+        }
+        ui.label(
+            RichText::new(if layered {
+                tr("Settings you change here appear in this list.")
+            } else {
+                tr("Settings you change from their defaults appear here.")
+            })
+            .font(regular(text::LABEL))
+            .color(ON_SURFACE_VARIANT),
+        );
+    });
 }
 
 /// Whether a PC's own settings offer PC display scaling, as Android's per-PC "dpi" row: not on a
@@ -482,6 +518,15 @@ pub(super) fn back_button_name(choice: BackButton) -> &'static str {
         BackButton::Back => en("Back"),
         BackButton::StreamMenu => en("Control Center"),
         BackButton::Guide => en("Guide"),
+    }
+}
+
+/// The two saved switches form one choice on a Mac. Older profiles have only the first.
+pub(super) fn trackpad_name((native, exclusive): (bool, bool)) -> &'static str {
+    match (native, exclusive) {
+        (false, _) => en("Off"),
+        (true, false) => en("On"),
+        (true, true) => en("Exclusive"),
     }
 }
 

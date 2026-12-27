@@ -6,6 +6,7 @@
 //! live numeric telemetry, and an interactive Rumble / Haptics visual pulse test.
 
 mod input;
+mod remap;
 mod test_mode;
 
 use std::sync::{Arc, LazyLock};
@@ -27,6 +28,7 @@ use egui::{
     Vec2, pos2, vec2,
 };
 use input::{ControlTarget, Geometry, Reading};
+pub(in crate::ui) use remap::{Point, picture};
 pub(in crate::ui) use test_mode::{ControllerTest, page_line};
 
 const CARD_PAD: f32 = 18.0;
@@ -101,7 +103,7 @@ impl StudioLayout {
         }
     }
 
-    fn detect(pad: Option<&PadEntry>, style: Style) -> Self {
+    pub(in crate::ui) fn detect(pad: Option<&PadEntry>, style: Style) -> Self {
         if pad.is_some_and(|p| {
             let lower = p.name.to_ascii_lowercase();
             lower.contains("steam") || lower.contains("deck")
@@ -303,6 +305,38 @@ static GRIP_UNIT_POINTS: LazyLock<[(f32, f32); 30]> = LazyLock::new(|| {
     pts
 });
 
+fn paint_grips(
+    painter: &Painter,
+    p: impl Fn(f32, f32) -> Pos2,
+    body_fill: egui::Color32,
+    rim: Stroke,
+) {
+    // Two convex grips and the bridge share one continuous outline. Round the
+    // bends in the shoulder and the heel while keeping the stick wells clear.
+    painter.rect_filled(
+        Rect::from_min_max(p(-42.0, -32.0), p(42.0, 22.0)),
+        0,
+        body_fill,
+    );
+    let unit_grip = &*GRIP_UNIT_POINTS;
+    let mut outline = Vec::with_capacity(60);
+    for side in [1.0_f32, -1.0] {
+        let mut handle = Vec::with_capacity(30);
+        if side > 0.0 {
+            for &(gx, gy) in unit_grip {
+                handle.push(p(gx, gy));
+            }
+        } else {
+            for &(gx, gy) in unit_grip.iter().rev() {
+                handle.push(p(-gx, gy));
+            }
+        }
+        outline.extend_from_slice(&handle);
+        painter.add(Shape::convex_polygon(handle, body_fill, Stroke::NONE));
+    }
+    painter.add(Shape::closed_line(outline, rim));
+}
+
 /// Precomputed unit circle for the 24-segment dashed outer deadzone ring (zero `sincosf`/frame).
 static OUTER_RING_UNIT: LazyLock<[Vec2; 25]> = LazyLock::new(|| {
     std::array::from_fn(|step| {
@@ -359,21 +393,21 @@ pub(in crate::ui) fn show(
     test: &mut ControllerTest,
     pad_rumble_support: &std::collections::BTreeMap<String, bool>,
     layered: bool,
+    layers: &crate::controller_layers::MappingLayers,
     labels: &Labels<'_>,
 ) -> Option<Option<String>> {
     let pad = test.shown(pads).map(|pad| test.as_read(pad));
     let pad = pad.as_ref();
-    let default = Mapping::default();
-    let map = pad
-        .and_then(|p| pads.mappings.get(&p.key))
-        .unwrap_or(&default);
+    let map = pad.map_or_else(Mapping::default, |p| {
+        layers.resolve(&p.key, pads.mappings.get(&p.key))
+    });
     let layout = StudioLayout::detect(pad, style);
     let rumble_supported = pad.map(|p| pad_rumble_support.get(&p.key).copied().unwrap_or(true));
     studio(
         ui,
         s,
         pad,
-        map,
+        &map,
         layout,
         rumble_supported,
         layered,
@@ -1099,30 +1133,7 @@ fn paint_controller_panel(
             );
         }
     } else {
-        // Two convex grips and the bridge share one continuous outline. Round the
-        // bends in the shoulder and the heel while keeping the stick wells clear.
-        painter.rect_filled(
-            Rect::from_min_max(p(-42.0, -32.0), p(42.0, 22.0)),
-            0,
-            body_fill,
-        );
-        let unit_grip = &*GRIP_UNIT_POINTS;
-        let mut outline = Vec::with_capacity(60);
-        for side in [1.0_f32, -1.0] {
-            let mut handle = Vec::with_capacity(30);
-            if side > 0.0 {
-                for &(gx, gy) in unit_grip {
-                    handle.push(p(gx, gy));
-                }
-            } else {
-                for &(gx, gy) in unit_grip.iter().rev() {
-                    handle.push(p(-gx, gy));
-                }
-            }
-            outline.extend_from_slice(&handle);
-            painter.add(Shape::convex_polygon(handle, body_fill, Stroke::NONE));
-        }
-        painter.add(Shape::closed_line(outline, rim));
+        paint_grips(painter, p, body_fill, rim);
     }
 
     // Interactive PlayStation DualSense touchpad (+ lightbar) or Steam Deck haptic trackpads.
@@ -2002,6 +2013,7 @@ mod tests {
                         &mut ControllerTest::default(),
                         &support,
                         false,
+                        &Default::default(),
                         &labels,
                     );
                 },
@@ -2041,6 +2053,7 @@ mod tests {
                             &mut ControllerTest::default(),
                             &support,
                             false,
+                            &Default::default(),
                             &labels,
                         ) {
                             req = Some(r);
@@ -2101,6 +2114,7 @@ mod tests {
                                 &mut ControllerTest::default(),
                                 &std::collections::BTreeMap::new(),
                                 false,
+                                &Default::default(),
                                 &test_labels(),
                             );
                             next = ui.label("the next row").rect;
@@ -2147,6 +2161,7 @@ mod tests {
                         &mut ControllerTest::default(),
                         &std::collections::BTreeMap::new(),
                         false,
+                        &Default::default(),
                         &labels,
                     );
                 });
@@ -2267,6 +2282,7 @@ mod tests {
                                     &mut test,
                                     &std::collections::BTreeMap::new(),
                                     false,
+                                    &Default::default(),
                                     &labels,
                                 );
                             });

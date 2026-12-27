@@ -4,7 +4,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref, reason = "SDL3 raw pointers are valid only on the UI thread by crate contract")]
 
 pub use nightjar_desktop_config::{
-    app_types, config, gamepad_types, hosts_types, latency_bench_state, network_types, pads_view,
+    app_types, config, controller_layers, gamepad_types, hosts_types, latency_bench_state, network_types, pads_view,
     pin_lock, power_types, shortcuts, stream_types, strings, version_name, window_place_types,
     wol_types, VERSION,
 };
@@ -31,6 +31,8 @@ pub mod latency_bench;
 pub mod linux_diagnosis;
 #[cfg(any(target_os = "linux", test, feature = "test-support"))]
 pub mod linux_video;
+#[cfg(target_os = "macos")]
+pub mod mac_color_space;
 #[cfg(any(
     target_os = "macos",
     target_os = "ios",

@@ -152,7 +152,7 @@ public class TvSettingsFocusTest {
             visited.add(keyAt(list, list.getSelectedItemPosition()));
         }
         // Debug only on request (Show debug settings).
-        assertEquals(Arrays.asList("essentials", "simple", "controller", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
+        assertEquals(Arrays.asList("essentials", "customized", "controller", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
                 "streaming", "advanced"), visited);
         for (int i = list.getCount() - 2; i >= 0; i--) {
             press(screen, KeyEvent.KEYCODE_DPAD_UP);
@@ -219,6 +219,21 @@ public class TvSettingsFocusTest {
         assertTrue("focus stays in the rail", list.hasFocus());
         assertEquals(StreamSettings.RAIL_MORE_KEY, keyAt(list, list.getSelectedItemPosition()));
         assertEquals("the pill is on the section shown", "essentials", keyAt(list, list.getCheckedItemPosition()));
+    }
+
+    /** With nothing changed, Customized settings has no row to stand on: Right leaves the focus in the rail, where it shows. */
+    @Test
+    public void anEmptyCustomizedPageLeavesTheFocusInTheRail() {
+        StreamSettings screen = open();
+        ListView list = sections(screen);
+        goToRow(screen, SettingsCustomized.SECTION);
+        // The pane follows the selected row after its pause.
+        ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
+        settle(screen);
+        assertEquals(SettingsCustomized.SECTION, shownSection(screen));
+        press(screen, KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertTrue(list.hasFocus());
+        assertEquals(SettingsCustomized.SECTION, keyAt(list, list.getSelectedItemPosition()));
     }
 
     /** TV run on a TCL C6K: after a few presses a row sat half under the subtitle. No rail row is ever cut at the top. */
@@ -597,7 +612,6 @@ public class TvSettingsFocusTest {
         PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication()).edit().putBoolean(SettingRules.SHOW_DEBUG, true).commit();
         StreamSettings screen = open();
         List<String> sections = new ArrayList<>(StreamSettings.SECTIONS.keySet());
-        sections.add(0, "essentials");
         for (String section : sections) {
             goToRow(screen, section);
             // The pane follows the selected row after its pause.
@@ -643,7 +657,7 @@ public class TvSettingsFocusTest {
             String state = changed ? "first entry changed" : "nothing changed";
             // On unless the user turns it off.
             PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication()).edit()
-                    .putBoolean("checkbox_fractional_vsync", !changed).commit();
+                    .putBoolean(SettingRules.SHOW_DEBUG, true).putBoolean("checkbox_fractional_vsync", !changed).commit();
             StreamSettings screen = open();
             goToRow(screen, "display");
             ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);

@@ -44,6 +44,7 @@ pub enum HostOption {
     CheckAgain,
     Remove,
     MicOnly,
+    SpeakersOnly,
     Manage,
     Power,
     Back,
@@ -73,6 +74,7 @@ impl HostOption {
             Self::CheckAgain => Icon::Refresh,
             Self::Remove => Icon::Trash,
             Self::MicOnly => Icon::Mic,
+            Self::SpeakersOnly => Icon::Speaker,
             Self::Manage => Icon::Sliders,
             Self::Power => Icon::Power,
             Self::Back => Icon::Back,
@@ -159,6 +161,7 @@ impl HostOption {
             Self::CheckAgain => en("Check again"),
             Self::Remove => en("Remove PC"),
             Self::MicOnly => en("Microphone only"),
+            Self::SpeakersOnly => en("Speakers only"),
             Self::Manage => en("Manage PC"),
             Self::Power => en("Power"),
             Self::Back => en("Back"),
@@ -287,8 +290,17 @@ pub fn host_options(host: &Host) -> Vec<HostOption> {
     if !online {
         options.push(HostOption::Details);
     }
-    if crate::device::HAS_MICROPHONE && offers_mic_only(host) {
-        options.push(HostOption::MicOnly);
+    if online
+        && host.paired()
+        && let Some(info) = &host.info
+    {
+        use nightjar_policy::http::Feature;
+        if crate::device::HAS_MICROPHONE && info.capabilities.has(Feature::MicOnly) {
+            options.push(HostOption::MicOnly);
+        }
+        if info.capabilities.has(Feature::SpeakersOnly) {
+            options.push(HostOption::SpeakersOnly);
+        }
     }
     if crate::device::HAS_FILES && files::offers_files(host) {
         options.push(HostOption::Files);
@@ -304,16 +316,6 @@ pub fn host_options(host: &Host) -> Vec<HostOption> {
         options.push(HostOption::QuitApp);
     }
     options
-}
-
-/// Microphone only on a paired, online PC whose native capabilities offer it to this device.
-pub fn offers_mic_only(host: &Host) -> bool {
-    host.paired()
-        && host.reach == Reach::Online
-        && host
-            .info
-            .as_ref()
-            .is_some_and(|i| i.capabilities.has(nightjar_policy::http::Feature::MicOnly))
 }
 
 /// The option that selecting the PC's card does ([`host_clicked`]): its row shows Enter.
@@ -333,7 +335,7 @@ pub fn enter_option(host: &Host, quick_resume: bool) -> HostOption {
 }
 
 /// Which game a game menu is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GameTarget {
     /// A game of a PC's native library (Home, All games): `app` is its library id.
     /// `favourite` when opened on the Favourites row, where Delete takes the star off.
@@ -383,6 +385,7 @@ impl GameAction {
             Self::Library => (Icon::Grid, en("Open library")),
             Self::OpenOnStart => (Icon::Play, en("Open this when Nightjar starts")),
             Self::StopOpenOnStart => (Icon::Stop, en("Stop opening this when Nightjar starts")),
+            Self::CopyLink if cfg!(target_os = "ios") => (Icon::Link, en("Share")),
             Self::CopyLink => (Icon::Link, en("Copy link")),
             Self::Picture => (Icon::Picture, en("Choose picture")),
         };
@@ -543,6 +546,9 @@ impl Launcher {
     /// Closes the dialog. Those opened from a PC's card or a page's row give focus back to it, the
     /// rest to the screen's first item.
     pub(super) fn close_dialog(&mut self) {
+        if let Dialog::NewClips { host, .. } = self.dialog {
+            self.dvr_clips.forget_share(host);
+        }
         if matches!(self.dialog, Dialog::HostOptions { .. })
             && let Some(opener) = self.host_menu_page.opener()
         {
@@ -760,6 +766,7 @@ impl Launcher {
             }
             HostOption::Remove => return Some(Dialog::ConfirmRemove { host: id, name }),
             HostOption::MicOnly => commands.push(Command::MicOnly { host: id }),
+            HostOption::SpeakersOnly => commands.push(Command::SpeakersOnly { host: id }),
         }
         None
     }
@@ -1051,6 +1058,7 @@ impl Launcher {
 }
 
 mod backup_dialogs;
+pub(super) mod error_details;
 mod host_dialogs;
 mod menus;
 mod pair_dialogs;

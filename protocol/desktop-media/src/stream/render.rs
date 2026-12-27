@@ -26,16 +26,12 @@ pub(super) use surface::SurfaceLine;
 pub(super) use unseen::Unseen;
 
 /// The end of a stream whose packed 4:4:4 pictures cannot be shown.
-const PACKED_UNSHOWN: &str = en(
-    "This device cannot display 4:4:4 full color for this stream. Turn off 4:4:4 full color in Settings, then restart the stream.",
-);
+const PACKED_UNSHOWN: &str = en("This device can’t display this stream in full color.");
 /// Toast when AI enhancement fails mid-stream.
 #[cfg_attr(not(windows), allow(dead_code))]
 const AI_ENHANCE_UNAVAILABLE: &str = en("AI enhancement is unavailable; using bilinear scaling.");
 /// Stream end notice when PyroWave pictures cannot be shown.
-const PYROWAVE_UNSHOWN: &str = en(
-    "PyroWave pictures cannot be shown on this device. Choose another Video codec in Settings, then start the stream again.",
-);
+const PYROWAVE_UNSHOWN: &str = en("This device can’t display PyroWave video.");
 
 /// What the toast says when the PC did not confirm a requested size or frame rate in time:
 /// automatic quality stops only where it was on for the stream.
@@ -49,6 +45,7 @@ fn unconfirmed_mode_toast(quality_on: bool) -> &'static str {
 
 /// A present of the texture: when the call was issued and returned (us), and the beam around it.
 struct Flipped {
+    kms_displayed: bool,
     issued_us: u64,
     returned_us: u64,
     scan: Option<race_probe::ScanReport>,
@@ -69,7 +66,7 @@ pub(super) struct Shown {
     pub(super) flip: crate::timing_csv::Flip,
     pub(super) glass: crate::timing_csv::Glass,
     pub(super) to_glass: bool,
-    pub(super) by_kms: bool,
+    pub(super) kms_displayed: bool,
 }
 
 impl Streaming {
@@ -312,7 +309,7 @@ impl Streaming {
                 }
                 let has_video = !self.texture.texture.is_null()
                     && self.facts.role != AppRole::InputOnly
-                    && !self.mic_only();
+                    && !self.audio_only();
                 (has_video, output_changed)
             };
             #[cfg(windows)]
@@ -826,6 +823,7 @@ impl Streaming {
             }
             let now = session::now_us();
             return Flipped {
+                kms_displayed: false,
                 issued_us: now,
                 returned_us: now,
                 scan: None,
@@ -967,6 +965,7 @@ impl Streaming {
                 probe.report(beam_before)
             });
         Flipped {
+            kms_displayed: false,
             issued_us,
             returned_us,
             scan,
@@ -1174,7 +1173,7 @@ impl Streaming {
                 let id = u64::from(p.decoded.number);
                 self.capture_latency
                     .record_submit(Some(id), presented, host_capture_us, estimate);
-                if at.by_kms {
+                if at.kms_displayed {
                     self.capture_latency.record_display(id, presented, 0);
                 }
             }
@@ -1545,6 +1544,7 @@ impl Streaming {
                     late: p.late,
                     uploaded: false,
                     phase_sampled: p.phase_sampled,
+                    host_timed: p.host_timed,
                 });
             }
         }
@@ -1840,7 +1840,7 @@ impl Streaming {
                     flip,
                     glass: glass_row,
                     to_glass,
-                    by_kms,
+                    kms_displayed: flipped.kms_displayed,
                 },
             );
         }
@@ -1951,7 +1951,7 @@ impl Streaming {
         let committed = self
             .kms
             .as_mut()
-            .map_or(Ok(()), kms_scanout::Scanout::commit);
+            .map_or(Ok(false), kms_scanout::Scanout::commit);
         let returned_us = session::now_us();
         if lends {
             self.direct_motion.presenting(None);
@@ -1963,6 +1963,7 @@ impl Streaming {
             return None;
         }
         Some(Flipped {
+            kms_displayed: committed == Ok(true),
             issued_us,
             returned_us,
             scan: None,

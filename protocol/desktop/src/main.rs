@@ -30,6 +30,8 @@ mod hdr_calibration_render;
 mod hosts;
 mod hotkey_sdl;
 mod input_source;
+#[cfg(any(target_os = "ios", test))]
+mod iphone;
 mod link_channel;
 mod live_glass;
 mod logfile;
@@ -295,7 +297,7 @@ struct App {
     renderer_choice_retry: Option<Instant>,
     /// When the SDR renderer after an HDR stream (`leave_hdr_after_stream`) that found the device
     /// still in use asks again.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "tvos"))]
     hdr_leave_retry: Option<Instant>,
     /// The stream start that waits for the PIN screen.
     pin_pending: Option<PinPending>,
@@ -329,6 +331,8 @@ struct App {
     /// Events queued by iOS's `SDL_AppEvent` callback for the next `SDL_AppIterate` pass.
     #[cfg(any(target_os = "ios", target_os = "tvos"))]
     pending_ios_events: Vec<queued_event::QueuedEvent>,
+    #[cfg(target_os = "ios")]
+    iphone: iphone::Phone,
 }
 
 #[cfg(any(target_os = "ios", target_os = "tvos"))]
@@ -391,6 +395,8 @@ mod ios_main {
         fn suspend_if_pending(&self) {
             crate::one_pass::suspend_if_pending(&self.app, &self.need_suspend, |app| {
                 let window = app.window;
+                #[cfg(target_os = "ios")]
+                app.phone_away(false);
                 app.ui_feedback.suspend_for_stream();
                 if let Some((streaming, _)) = app.streaming.as_mut() {
                     streaming.suspend_for_background(window, &mut app.pads);
@@ -505,6 +511,8 @@ mod ios_main {
             }
             SDL_EVENT_DID_ENTER_BACKGROUND => {
                 state.backgrounded.store(true, Ordering::SeqCst);
+                #[cfg(target_os = "tvos")]
+                sdl::forget_tv_hdr();
                 SDL_APP_CONTINUE
             }
             SDL_EVENT_WILL_ENTER_FOREGROUND => SDL_APP_CONTINUE,
@@ -581,6 +589,7 @@ mod ios_main {
         app.step();
         #[cfg(target_os = "ios")]
         {
+            app.phone_step();
             app.pace_display();
             app.follow_monitor_want();
             let window = app.window;
@@ -628,6 +637,8 @@ mod ios_main {
             unsafe {
                 SDL_RemoveEventWatch(Some(ios_bridge::watch_events), std::ptr::null_mut())
             };
+            #[cfg(target_os = "ios")]
+            app.phone_away(true);
             ios_bridge::hold_full_rate(false);
             eprintln!("nightjar: leaving");
             app.shutdown();
@@ -950,6 +961,11 @@ fn init_app_inner(
     let nothing_saved = store.is_new();
     let new_install = cfg!(target_os = "ios") && nothing_saved;
     let settings = store.settings();
+    if !settings.stream_tips
+        && let Err(error) = store.disable_tips(std::iter::empty())
+    {
+        eprintln!("nightjar: could not finish disabling stream tips: {error}");
+    }
     // Whole frames under VRR Automatic starts on Windows V-Sync for a monitor an earlier run found
     // not refreshing on present, and this run keeps the monitors it finds (`stream::scan_sync`).
     // The folder comes first: the restore drops the output names older versions kept.
@@ -1431,7 +1447,7 @@ fn init_app_inner(
         renderer_choice_blocked: None,
         #[cfg(target_os = "linux")]
         renderer_choice_retry: None,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "tvos"))]
         hdr_leave_retry: None,
         pin_pending: None,
         select_read: SelectRead::default(),
@@ -1447,6 +1463,8 @@ fn init_app_inner(
         assist_viewed: None,
         #[cfg(any(target_os = "ios", target_os = "tvos"))]
         pending_ios_events: Vec::new(),
+        #[cfg(target_os = "ios")]
+        iphone: iphone::Phone::default(),
     };
     match identity {
         Some(identity) => {

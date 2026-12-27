@@ -62,7 +62,7 @@ impl StreamAgain {
             return None;
         }
         let plan = streaming.reconnect_plan(false, false)?;
-        let kind = LaunchKind::of_plan(plan.joined, plan.small_stream_input_only, plan.mic_only);
+        let kind = LaunchKind::of_plan(plan.joined, plan.small_stream_input_only, plan.audio_only);
         Some(Self {
             launch: (plan.host_id, plan.app.id, plan.resume, kind),
             app: streaming.facts.app_name.clone(),
@@ -301,7 +301,7 @@ impl App {
             repeat,
             streaming.shortcut_sheet.is_some(),
             self.overlay.session_page.is_some(),
-            page,
+            page || self.overlay.menu.more,
         ) {
             MenuStep::Pass => {}
             MenuStep::Swallow => return true,

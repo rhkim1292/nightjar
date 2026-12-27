@@ -2,6 +2,29 @@
 
 use super::*;
 
+/// A reconnect keeps the new ceiling and requests the previous step once video arrives.
+fn initial_quality(
+    reconfigure: bool,
+    settings: &Settings,
+    ceiling: Reconfigure,
+    resume: Option<Reconfigure>,
+) -> Result<Option<quality::Quality>, nightjar_policy::quality::QualityError> {
+    if !reconfigure || settings.adaptive_quality == QualityMode::Off {
+        return Ok(None);
+    }
+    let mut policy = quality::Quality::new(
+        settings.adaptive_quality,
+        ceiling,
+        settings.quality_min_short_edge,
+        settings.quality_min_fps,
+        0,
+    )?;
+    if let Some(step) = resume {
+        policy.resume_at(step);
+    }
+    Ok(Some(policy))
+}
+
 impl Streaming {
     /// `locked`: the computer is locked as the stream begins (a reconnect during it), so it is
     /// silent and its microphone stays closed until the unlock.
@@ -54,7 +77,7 @@ impl Streaming {
             eprintln!("nightjar: text field: could not ask for notices: {error}");
         }
         let settings = connecting.settings.clone();
-        let mic_refused = connecting.plan.mic_only && !session.microphone_available();
+        let mic_refused = connecting.plan.mic_only() && !session.microphone_available();
         let facts_host = facts.host_name.clone();
         let mut muted_before_lock = None;
         let microphone_muted = input::lock_mutes(
@@ -68,80 +91,65 @@ impl Streaming {
                 .background_muted
                 .store(true, Ordering::Relaxed);
         }
-        let microphone =
-            if settings.microphone && !microphone_muted && facts.role != AppRole::RemoteMonitor {
-                if session.microphone_available() {
-                    match microphone::Microphone::open(
-                        connecting.shared.clone(),
-                        microphone::echo_for(connecting.plan.mic_only, settings.mic_echo_cancel),
-                        settings.mic_gain,
-                        mic_dsp::Choice::of(&settings),
-                        &settings.mic_input_device,
-                    ) {
-                        Ok(microphone) => Some(microphone),
-                        Err(error) => {
-                            connecting.shared.notify(Notice::MicrophoneFailed(error));
-                            None
-                        }
+        let microphone = if !connecting.plan.speakers_only()
+            && settings.microphone
+            && !microphone_muted
+            && facts.role != AppRole::RemoteMonitor
+        {
+            if session.microphone_available() {
+                match microphone::Microphone::open(
+                    connecting.shared.clone(),
+                    microphone::echo_for(connecting.plan.mic_only(), settings.mic_echo_cancel),
+                    settings.mic_gain,
+                    mic_dsp::Choice::of(&settings),
+                    &settings.mic_input_device,
+                ) {
+                    Ok(microphone) => Some(microphone),
+                    Err(error) => {
+                        connecting.shared.notify(Notice::MicrophoneFailed(error));
+                        None
                     }
-                } else if !settings.controller_audio && !mic_refused {
-                    connecting.shared.notify(Notice::MicrophoneFailed(
-                        "The PC did not offer an encrypted microphone stream.".into(),
-                    ));
-                    None
-                } else {
-                    None
                 }
+            } else if !settings.controller_audio && !mic_refused {
+                connecting.shared.notify(Notice::MicrophoneFailed(
+                    "The PC did not offer an encrypted microphone stream.".into(),
+                ));
+                None
             } else {
                 None
-            };
+            }
+        } else {
+            None
+        };
         let bitrate_kbps = facts.bitrate_kbps.max(1) as u32;
         let mode = Reconfigure {
             width: facts.width as u16,
             height: facts.height as u16,
             fps_millihz: facts.fps as u32 * 1000,
         };
-        let mut quality_mode = if facts.reconfigure {
-            settings.adaptive_quality
-        } else {
-            QualityMode::Off
-        };
-        let mut quality_failed = false;
-        let quality_policy = match quality_mode {
-            QualityMode::Off => None,
-            _ => match quality::Quality::new(
-                quality_mode,
-                mode,
-                settings.quality_min_short_edge,
-                settings.quality_min_fps,
-                0,
-            ) {
-                Ok(mut policy) => {
-                    // After an automatic reconnect it returns to the step it had reached.
-                    if let Some(step) = connecting.plan.resume_quality {
-                        policy.resume_at(step);
-                    }
-                    Some(policy)
-                }
-                Err(error) => {
-                    eprintln!(
-                        "nightjar: automatic quality off for {}x{}@{}: {error}",
-                        facts.width, facts.height, facts.fps
-                    );
-                    quality_mode = QualityMode::Off;
-                    quality_failed = true;
-                    None
-                }
-            },
+        let (quality_policy, quality_failed) = match initial_quality(
+            facts.reconfigure,
+            &settings,
+            mode,
+            connecting.plan.resume_quality,
+        ) {
+            Ok(policy) => (policy, false),
+            Err(error) => {
+                eprintln!(
+                    "nightjar: automatic quality off for {}x{}@{}: {error}",
+                    facts.width, facts.height, facts.fps
+                );
+                (None, true)
+            }
         };
         let rate_change = facts.rate_change.then(|| {
-            let hint = settings.lower_bitrate.client_hints();
-            let mut rates = rate_change::RateChange::new(
+            let mut rates = rate_change::RateChange::for_session(
                 bitrate_kbps,
                 facts.fps.max(1) as u32 * 1000,
-                hint,
+                settings.lower_bitrate,
                 connecting.plan.bitrate_limit_kbps,
-                0,
+                connecting.plan.bitrate_before_manual.is_some(),
+                connecting.plan.resume_bitrate_kbps,
             );
             if facts.format & VIDEO_FORMAT_MASK_PYROWAVE != 0 {
                 rates.set_hint_floor_kbps(nightjar_policy::pyrowave::minimum_kbps(
@@ -149,23 +157,6 @@ impl Streaming {
                     facts.height.max(1) as u32,
                     facts.fps.max(1) as u32,
                 ));
-            }
-            // A reconnect is a new session on the PC, whose controllers lower the bitrate again: Never,
-            // and a bitrate the player chose before it, are sent once more.
-            if rate_change::takeover_at_start(
-                settings.lower_bitrate.keeps(),
-                connecting.plan.bitrate_before_manual.is_some(),
-                hint,
-            ) {
-                rates.keep_bitrate();
-            }
-            // The player's bitrate came from this PC's answers: Keep my bitrate keeps it, whatever the query answers.
-            if connecting.plan.bitrate_before_manual.is_some() {
-                rates.chosen_before(bitrate_kbps);
-            }
-            // After an automatic reconnect the client-hint controller returns to the rate it had cut to.
-            if let Some(kbps) = connecting.plan.resume_bitrate_kbps {
-                rates.resume_hint(kbps);
             }
             rates
         });
@@ -529,7 +520,6 @@ impl Streaming {
             rate_change,
             dvr,
             party_audio,
-            quality_mode,
             quality_policy,
             quality_ceiling: mode,
             decode_window_us: session::now_us(),
@@ -962,6 +952,65 @@ fn clear_shared_pictures(shared: &Shared) {
 }
 
 #[cfg(test)]
+mod quality_start_tests {
+    use super::*;
+
+    fn detail() -> Settings {
+        Settings {
+            adaptive_quality: QualityMode::Detail,
+            quality_min_short_edge: 720,
+            quality_min_fps: 30,
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn invalid_mode_is_only_an_error_when_automatic_quality_can_run() {
+        let mut settings = detail();
+        let invalid = Reconfigure {
+            width: 0,
+            height: 0,
+            fps_millihz: 0,
+        };
+        assert!(matches!(
+            initial_quality(false, &settings, invalid, None),
+            Ok(None)
+        ));
+        assert!(matches!(
+            initial_quality(true, &settings, invalid, None),
+            Err(nightjar_policy::quality::QualityError::InvalidStream)
+        ));
+        settings.adaptive_quality = QualityMode::Off;
+        assert!(matches!(
+            initial_quality(true, &settings, invalid, None),
+            Ok(None)
+        ));
+    }
+
+    #[test]
+    fn reconnect_requests_the_previous_step_once_after_video_arrives() {
+        let ceiling = quality::target(1920, 1080, 60_000).unwrap();
+        let step = quality::target(1920, 1080, 45_000).unwrap();
+        let mut policy = initial_quality(true, &detail(), ceiling, Some(step))
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(policy.sample(&Stats::default(), true, None), None);
+        let mut video = Stats {
+            recent_video: true,
+            now_ms: 1000,
+            ..Stats::default()
+        };
+        assert_eq!(policy.sample(&video, true, None), Some(step));
+        assert_eq!(policy.current(), Some(ceiling));
+        policy.applied(step, 1000).unwrap();
+        assert_eq!(policy.current(), Some(step));
+        video.now_ms = 2000;
+        assert_eq!(policy.sample(&video, true, None), None);
+    }
+}
+
+#[cfg(test)]
 mod pipeline_finish_cleanup_tests {
     use super::*;
 
@@ -977,6 +1026,7 @@ mod pipeline_finish_cleanup_tests {
             late: false,
             uploaded: false,
             phase_sampled: false,
+            host_timed: false,
         });
 
         clear_shared_pictures(&shared);

@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// The rows of a game's page that open its settings, by key.
+const SETTINGS_ROWS: [&str; 2] = ["settings", "controller-editor"];
+
+/// Where Back leads from a PC's, game's or profile's settings: the page they opened from, and the row of a
+/// game's page that did. Play has the focus there otherwise, and one more press would start the game.
+#[derive(Clone, Copy)]
+pub(super) struct SettingsReturn {
+    pub(super) screen: Screen,
+    pub(super) row: Option<&'static str>,
+}
+
 impl Launcher {
     /// Brings egui's style, the zoom and the language in line with the settings. Cheap when
     /// nothing changed: the style is rebuilt only for a new palette or motion setting.
@@ -85,14 +96,29 @@ impl Launcher {
     }
 
     pub fn go(&mut self, screen: Screen) {
+        if screen != self.screen
+            && let Screen::Game { host, .. } = self.screen
+        {
+            self.dvr_clips.forget_share(host);
+        }
         if screen != self.screen && screen != Screen::Controllers {
             self.controller_test.finish();
+            self.controller_editor.cancel();
         }
         if matches!(
             screen,
             Screen::HostSettings(_) | Screen::AppSettings(_) | Screen::ProfileSettings(_)
         ) {
-            self.settings_return = self.screen;
+            let row = match self.screen {
+                Screen::Game { .. } => SETTINGS_ROWS
+                    .into_iter()
+                    .find(|row| self.focused_key.as_deref() == Some(row)),
+                _ => None,
+            };
+            self.settings_return = SettingsReturn {
+                screen: self.screen,
+                row,
+            };
         }
         if self.screen == Screen::Settings && screen != Screen::Settings && self.settings_dirty {
             self.settings_dirty = false;
@@ -148,6 +174,11 @@ impl Launcher {
     pub fn open_settings(&mut self) {
         match self.screen {
             Screen::Settings => {}
+            // Its way back leads to the PC's or game's settings.
+            Screen::Controllers if self.scoped_controllers() => {
+                self.trail.pop();
+                self.go(Screen::Settings);
+            }
             Screen::Profiles
             | Screen::Controllers
             | Screen::Shortcuts
@@ -205,9 +236,16 @@ impl Launcher {
     }
 
     /// Back from a Settings page (Profiles, Controllers, Shortcuts) to the Settings row that
-    /// opened it.
+    /// opened it, in the main settings or a PC's or game's.
     pub(super) fn leave_subpage(&mut self) {
-        if self
+        if self.scoped_controllers()
+            && let Some(&(screen, _)) = self.trail.last()
+        {
+            // Opening the settings again would make this page their way back.
+            let back = self.settings_return;
+            self.pop(screen);
+            self.settings_return = back;
+        } else if self
             .trail
             .last()
             .is_some_and(|(screen, _)| *screen == Screen::Settings)
@@ -473,8 +511,83 @@ impl Launcher {
             .profile(self.network.kind(&self.profiles.home_wifi))
     }
 
+    /// Whether the controller page is open over a PC's or game's settings.
+    fn scoped_controllers(&self) -> bool {
+        self.screen == Screen::Controllers
+            && self.controller_scope != ControllerScope::Main
+            && matches!(
+                self.trail.last(),
+                Some((Screen::HostSettings(_) | Screen::AppSettings(_), _))
+            )
+    }
+
+    /// Opens the controller page for `scope`, on the controller chosen there last, else the first
+    /// one connected.
+    pub fn open_controllers(&mut self, scope: ControllerScope, pads: &crate::pads_view::PadsView) {
+        self.controller_scope = scope;
+        self.controller_held.clear();
+        self.controller_find = None;
+        self.open(Screen::Controllers);
+        let chosen = if self.controller_key.is_empty() {
+            pads.pads.first().map(|p| (p.key.clone(), p.name.clone()))
+        } else {
+            Some((
+                self.controller_key.clone(),
+                self.controller_mapping.name.clone(),
+            ))
+        };
+        if let Some((key, name)) = chosen {
+            let main = pads.mappings.get(&key).cloned();
+            self.edit_controller(key, name, main);
+        }
+    }
+
+    /// Puts a controller model on the controller page. `main` is its main mapping, if it has one.
+    pub fn edit_controller(
+        &mut self,
+        key: String,
+        name: String,
+        main: Option<crate::gamepad_types::Mapping>,
+    ) {
+        self.controller_editor.cancel();
+        self.controller_mapping = main.unwrap_or_default();
+        self.controller_mapping.name = name;
+        self.controller_key = key;
+    }
+
+    /// The remaps of the open PC or game over the main ones, on its settings page and the
+    /// controller page opened from there.
+    pub(super) fn edit_layers(&self) -> crate::controller_layers::MappingLayers {
+        let (pc, game) = match (self.screen, self.controller_scope) {
+            (Screen::AppSettings(_), _) | (Screen::Controllers, ControllerScope::Game(_)) => {
+                (&self.inherited_maps, Some(&self.edit_maps))
+            }
+            (Screen::HostSettings(_), _) | (Screen::Controllers, ControllerScope::Pc(_)) => {
+                (&self.edit_maps, None)
+            }
+            _ => return Default::default(),
+        };
+        crate::controller_layers::MappingLayers {
+            pc: pc.clone(),
+            game: game.cloned().unwrap_or_default(),
+        }
+    }
+
+    /// Takes the controller remaps of the PC or game whose settings open now. A controller page of
+    /// the ones before has nothing to save any more.
+    fn open_maps(
+        &mut self,
+        own: Option<&crate::controller_layers::ScopeMaps>,
+        pc: Option<&crate::controller_layers::ScopeMaps>,
+    ) {
+        self.edit_maps = own.cloned().unwrap_or_default();
+        self.inherited_maps = pc.cloned().unwrap_or_default();
+        self.controller_scope = ControllerScope::Main;
+    }
+
     /// A PC's own settings, over the profile in use and the main settings.
     pub fn open_host_settings(&mut self, id: u64, host: &Host) {
+        self.open_maps(host.record.pc_maps(), None);
         self.inherited_settings = self
             .profiles
             .settings(&self.settings, self.network.kind(&self.profiles.home_wifi));
@@ -487,6 +600,8 @@ impl Launcher {
 
     /// A game's own settings, over its PC's, the profile in use and the main settings.
     pub fn open_app_settings(&mut self, id: u64, host: &Host, app: nightjar_policy::http::App) {
+        let own = host.record.game_maps(&app.uuid, app.id);
+        self.open_maps(own, host.record.pc_maps());
         self.inherited_settings = host.record.settings(
             &self
                 .profiles
@@ -663,6 +778,9 @@ impl Launcher {
 
     /// Back: Escape, the Back button or the controller's B button (`_pad`).
     pub(super) fn back(&mut self, commands: &mut Vec<Command>, _pad: bool) {
+        if matches!(self.dialog, Dialog::None) && self.back_to_top() {
+            return;
+        }
         match &self.dialog {
             Dialog::None => match self.screen {
                 // The end of the line: Escape or B asks to close Nightjar.
@@ -692,7 +810,9 @@ impl Launcher {
                 }
                 Screen::HostSettings(_) | Screen::AppSettings(_) | Screen::ProfileSettings(_) => {
                     commands.extend(self.screen.save_command());
-                    self.go(self.settings_return);
+                    let back = self.settings_return;
+                    self.go(back.screen);
+                    self.restore_key = back.row.map(str::to_owned);
                 }
                 // A network or screen rule sends the game's profile row here. Back returns to
                 // that row, even if a pointer opened it while Play still had keyboard focus.
@@ -708,6 +828,9 @@ impl Launcher {
                 | Screen::LatencyBenchmark
                 | Screen::HdrCalibration => self.leave_subpage(),
                 Screen::Controllers => {
+                    if self.controller_editor.cancel() {
+                        return;
+                    }
                     commands.push(Command::SaveControllerMapping);
                     self.leave_subpage();
                 }
@@ -727,6 +850,19 @@ impl Launcher {
             }
             _ => self.close_dialog(),
         }
+    }
+
+    /// On a TV, Back on games that have scrolled brings them back to their top, with the focus on Games in
+    /// the bar. The next press leaves the page. True when it took the key.
+    fn back_to_top(&mut self) -> bool {
+        if !self.lets_bar_slide() || self.page_scrolled < 1.0 {
+            return false;
+        }
+        // The next Back must leave even when it arrives on the very next frame.
+        self.restore_key = Some(chrome::Place::Games.focus_key());
+        self.page_scrolled = 0.0;
+        self.page_to_top = ToTop::Now;
+        true
     }
 
     /// Whether the page leads back: anything below the top level. Help is one of the bar's own pages, but a
@@ -780,7 +916,7 @@ impl Launcher {
             // The app checks the offer again before it keeps the choice. The next frame reads it and drops
             // the other side's private panel state.
             self.pending_play = None;
-            self.page_to_top = true;
+            self.page_to_top = ToTop::Glide;
             commands.push(Command::RememberHome { host, work });
             ctx.request_repaint();
         } else {

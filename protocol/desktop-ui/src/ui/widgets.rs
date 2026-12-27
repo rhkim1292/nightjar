@@ -12,7 +12,7 @@ pub(crate) use buttons::{
     Face, Size, button, button_at_least, button_in, button_with, clicked_for, danger_button,
     pin_key, primary_button, quiet_button, round_button, segments,
 };
-pub(super) use buttons::{cover_page, link_button, quiet_icon, text_button};
+pub(super) use buttons::{cover_page, link_button, quiet_icon, quiet_icon_inset, text_button};
 pub(crate) use rows::{Sharing, WordLine, name_width, row, words_and_control};
 pub(super) use words::cut_after_a_word;
 
@@ -443,7 +443,12 @@ pub(super) fn page_scroll(
 ) -> f32 {
     let area = frame::page_rect(ui.ctx());
     let top = frame::page_top(ui.ctx());
-    scroll_area(ui, id, to_top, area, top, top, add)
+    let under = if frame::bar_slides(ui.ctx()) {
+        frame::room_top(ui.ctx())
+    } else {
+        top
+    };
+    scroll_area(ui, id, to_top, area, top, under, add)
 }
 
 /// [`page_scroll`] for a page with a stage, which goes up behind the bar: it starts at the window's top.
@@ -454,7 +459,7 @@ pub(super) fn stage_scroll(
     add: impl FnOnce(&mut Ui),
 ) -> f32 {
     let area = frame::page_rect(ui.ctx());
-    let under = frame::bar_end(ui.ctx());
+    let under = frame::room_top(ui.ctx());
     scroll_area(ui, id, to_top, area, 0.0, under, add)
 }
 
@@ -514,7 +519,13 @@ pub(super) fn scroll_area(
                 Pos2::new(page.right() - right, page.bottom()),
             );
             ui.scope_builder(egui::UiBuilder::new().max_rect(inside), |ui| {
+                if frame::runs_under_hints(ui.ctx()) {
+                    // What is drawn only: the focus still comes to rest over the hints.
+                    let window = ui.ctx().content_rect();
+                    ui.set_clip_rect(ui.clip_rect().with_max_y(window.bottom()));
+                }
                 ui.add_space(top);
+                frame::ends_in_names(ui.ctx(), false);
                 // Replace the outgoing page immediately, including revoked Work content.
                 // Only the incoming page settles. Hit targets stay at their final positions.
                 let arrival = Id::unique("route-arrival");
@@ -537,12 +548,19 @@ pub(super) fn scroll_area(
                 } else {
                     safe_area::safe_area(ui.ctx()).bottom
                 };
-                ui.add_space(space::XXL + safe);
+                ui.add_space(if frame::take_names_end(ui.ctx()) {
+                    frame::NAMES_AIR
+                } else {
+                    space::XXL + safe
+                });
             });
         });
         ui.spacing_mut().scroll.bar_outer_margin = bar_margin;
-        // A page runs off the window and beneath a phone's bar. Over the button hints it dissolves.
-        if frame::hints_at(ui.ctx()).is_some() {
+        // A page runs off the window and beneath a phone's bar. Over the button hints it dissolves, on a TV
+        // only so far that they stay readable.
+        if frame::runs_under_hints(ui.ctx()) {
+            hints_shade(ui, &list, frame::canvas(ui.ctx()));
+        } else if frame::hints_at(ui.ctx()).is_some() {
             scroll_bottom_fade(ui, &list, frame::canvas(ui.ctx()), frame::HINTS_FADE);
         }
         list.state.clamped_offset().y
@@ -611,6 +629,9 @@ pub(super) fn scroll_fades<R>(
     scroll_bottom_fade(ui, list, fill, space::XL);
 }
 
+/// How much of the canvas lies over the covers beneath a TV's button hints.
+const HINTS_SHADE: f32 = 0.6;
+
 /// Shades only the bottom edge of a scroll area, `height` high, when more content lies below
 /// `list.inner_rect`.
 fn scroll_bottom_fade<R>(
@@ -633,6 +654,38 @@ fn scroll_bottom_fade<R>(
         mesh.add_triangle(1, 3, 2);
         ui.painter().add(mesh);
     }
+}
+
+/// Shades what goes on beneath a TV's button hints, from over their line to the window's bottom. The shade
+/// goes as the page comes to its end, where it would only dim the last row's names.
+fn hints_shade<R>(ui: &Ui, list: &egui::scroll_area::ScrollAreaOutput<R>, canvas: Color32) {
+    let window = ui.ctx().content_rect();
+    let hidden = list.content_size.y - list.inner_rect.height();
+    let left = ((hidden - list.state.clamped_offset().y) / frame::HINTS_FADE).clamp(0.0, 1.0);
+    frame::set_under_hints(ui.ctx(), left);
+    let shade = canvas.gamma_multiply(HINTS_SHADE * left);
+    let line = list.inner_rect.bottom();
+    // The widened clip also extends hit targets. Keep the footer out of the focus
+    // order and catch pointer presses before they reach a cover underneath.
+    ui.interact(
+        window.with_min_y(line),
+        ui.scope_id().with("hint-footer"),
+        Sense::CLICK | Sense::DRAG,
+    );
+    let mut mesh = egui::Mesh::default();
+    for (y, colour) in [
+        (line - frame::HINTS_FADE, Color32::TRANSPARENT),
+        (line, shade),
+        (window.bottom(), shade),
+    ] {
+        mesh.colored_vertex(Pos2::new(window.left(), y), colour);
+        mesh.colored_vertex(Pos2::new(window.right(), y), colour);
+    }
+    for at in [0, 2] {
+        mesh.add_triangle(at, at + 1, at + 2);
+        mesh.add_triangle(at + 1, at + 3, at + 2);
+    }
+    ui.painter().add(mesh);
 }
 
 /// Dissolves the right end of a line that scrolls sideways into the page, while the line has more beyond it.

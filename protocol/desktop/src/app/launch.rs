@@ -115,12 +115,12 @@ impl App {
     /// post-preflight warnings and final stream pacing gate strictly on `tearing_supported`.
     pub(crate) fn vrr_launch_flags(
         small: bool,
-        mic_only: bool,
+        audio_only: bool,
         settings: &config::Settings,
         tearing_supported: bool,
         fullscreen_like: bool,
     ) -> (bool, bool) {
-        let base = !small && !mic_only && settings.vrr && fullscreen_like;
+        let base = !small && !audio_only && settings.vrr && fullscreen_like;
         let recovery_override = cfg!(target_os = "linux") && settings.steamos_dock_vrr_recovery;
         (
             base && (tearing_supported || recovery_override),
@@ -172,8 +172,10 @@ impl App {
         let fullscreen_like = plan.settings.window_mode != config::WindowMode::Windowed
             || handheld::gamescope()
             || kms::active();
-        let vrr_for_launch =
-            plan.vrr && !plan.small_stream_input_only && !plan.mic_only && fullscreen_like;
+        let vrr_for_launch = plan.vrr
+            && !plan.small_stream_input_only
+            && plan.audio_only.is_none()
+            && fullscreen_like;
         if Self::sync_vrr_overlay_note(
             &mut self.steamos_vrr_overlay_note,
             vrr_for_launch,
@@ -209,8 +211,7 @@ impl App {
             );
         }
         plan.gamepad_mask = mask;
-        plan.playstation_mask = pads.launch_playstation_mask(&plan.settings);
-        plan.prepared_controllers = pads.launch_controllers(&plan.settings);
+        plan.launch_controllers = pads.launch_snapshot(&plan.settings);
     }
 
     /// The PC refused `plan` until the user confirms closing the app it runs: ask, and name the
@@ -224,9 +225,11 @@ impl App {
             "nightjar: the PC asks to confirm closing its running app for app {}",
             plan.app.id
         );
-        let (running, played_on) = match played {
-            Some(played) => (played.app.title, Some(played.device)),
-            None => (
+        let can_pause = plan.pause_and_play.is_some();
+        let (running, played_on) = match (played, &plan.pause_and_play) {
+            (Some(played), _) => (played.app.title, Some(played.device)),
+            (None, Some(offer)) => (offer.title.clone(), None),
+            (None, None) => (
                 self.hosts.get(plan.host_id).map_or_else(
                     || tr("the running app").into(),
                     |h| ui::running_name(&h.ui_view()),
@@ -245,6 +248,7 @@ impl App {
             app,
             running,
             played_on,
+            can_pause,
         });
     }
 
@@ -575,9 +579,9 @@ impl App {
             hint: None,
         };
         self.failed_launch = Some(launch);
-        // A microphone-only session has no picture to set up.
+        // An audio-only session has no picture to set up.
         let settings = mode
-            .filter(|_| kind != LaunchKind::MicOnly)
+            .filter(|_| !matches!(kind, LaunchKind::AudioOnly(_)))
             .map(ui::settings_line);
         self.launcher
             .connection_failed(view, body, settings, failure);
@@ -611,7 +615,7 @@ impl App {
         {
             self.save_hosts();
         }
-        let kind = LaunchKind::of_plan(plan.join, plan.small_stream_input_only, plan.mic_only);
+        let kind = LaunchKind::of_plan(plan.join, plan.small_stream_input_only, plan.audio_only);
         eprintln!(
             "nightjar: the PC refused full chroma after the launch; starting again without it{}",
             kind.log_suffix()
@@ -619,7 +623,12 @@ impl App {
         self.full_chroma_off = Some(ChromaRetry::HostRefused(plan.host_id));
         self.kept = self.kept.after(plan);
         // A microphone-only start launches nothing to resume.
-        self.launch_ready(plan.host_id, plan.app.id, kind != LaunchKind::MicOnly, kind);
+        self.launch_ready(
+            plan.host_id,
+            plan.app.id,
+            !matches!(kind, LaunchKind::AudioOnly(_)),
+            kind,
+        );
     }
 
     pub(crate) fn forget_pin_grant(&mut self) {
@@ -836,7 +845,10 @@ impl App {
         kind: LaunchKind,
     ) {
         let small = kind == LaunchKind::SmallInputOnly;
-        let mic_only = kind == LaunchKind::MicOnly;
+        let audio_only = match kind {
+            LaunchKind::AudioOnly(direction) => Some(direction),
+            _ => None,
+        };
         if self.attempts.is_connecting() {
             return;
         }
@@ -857,11 +869,11 @@ impl App {
             .as_ref()
             .filter(|cli| cli.host == host_id)
             .and_then(|cli| cli.launch.app.as_deref());
-        // A microphone-only session names no app of the PC's list, and joining a running
+        // An audio-only session names no app of the PC's list, and joining a running
         // stream (`JoinRunning` / `--second-screen-join`) starts directly by `app_id` without
         // blocking on an app list load if `applist` is not loaded or does not list it.
-        let app = if mic_only {
-            mic_only_app()
+        let app = if let Some(direction) = audio_only {
+            audio_only_app(direction)
         } else if kind == LaunchKind::JoinRunning {
             join_running_target(host, app_id, cli_app)
         } else {
@@ -966,21 +978,21 @@ impl App {
             ],
             cli_options.is_some_and(|options| options.hdr.is_some()),
         );
-        if mic_only || app.role(small) == nightjar_core::http::AppRole::InputOnly {
+        if audio_only.is_some() || app.role(small) == nightjar_core::http::AppRole::InputOnly {
             input_only_settings(&mut settings);
         }
         if small {
             small_stream(&mut settings);
         }
-        if mic_only {
-            mic_only_settings(&mut settings);
-        }
         if second_screen::this_process() {
             second_screen::stream_settings(&mut settings);
         }
         self.apply_split_side(host_id, &mut settings);
+        if let Some(direction) = audio_only {
+            audio_only_settings(&mut settings, direction);
+        }
         // Both kinds leave the controllers to another stream or to none: nothing the player chose.
-        if mic_only || second_screen::this_process() {
+        if audio_only.is_some() || second_screen::this_process() {
             controllers_from = ControllersFrom::StreamKind;
         }
         // Before the renderer may be made again for this stream: a launch that cannot go out makes none.
@@ -1013,7 +1025,7 @@ impl App {
             || kms::active();
         let (vrr_for_recovery, vrr_for_launch) = Self::vrr_launch_flags(
             small,
-            mic_only,
+            audio_only.is_some(),
             &settings,
             self.launcher.tearing_supported,
             fullscreen_like,
@@ -1148,7 +1160,11 @@ impl App {
         self.hdr_wait = None;
         let gamescope = handheld::gamescope();
         let kms_auto = hdr_auto && kms::active();
-        match handheld::hdr_stream(settings.hdr, hdr_output, gamescope, kms_auto) {
+        // Auto can outlive a TV or mode change. Also keep streams needing the shader renderer
+        // playable on Apple TV, where only the plain Metal renderer presents HDR.
+        let tv_sdr = cfg!(target_os = "tvos")
+            && (hdr_auto || sdl::renderer_is(self.renderer, "gpu"));
+        match handheld::hdr_stream(settings.hdr, hdr_output, gamescope, kms_auto || tv_sdr) {
             handheld::HdrStream::Refuse => {
                 let why = sdl::output_decision().and_then(Result::err).map_or(
                     "the compositor reports no HDR for this window",
@@ -1193,7 +1209,9 @@ impl App {
                     .map_or("no HDR output", handheld::SdrReason::says);
                 eprintln!("nightjar: HDR asked for, streaming in SDR: {why}");
                 settings.hdr = false;
-                self.hdr_note = Some(if gamescope {
+                self.hdr_note = Some(if tv_sdr {
+                    trf("HDR is off for this stream. {}", &[&tr("HDR output unavailable")])
+                } else if gamescope {
                     tr(HDR_OFF_NOTE).to_owned()
                 } else {
                     let why = kms_no_hdr(kms_renderer_work(&settings), kms_planes);
@@ -1498,7 +1516,7 @@ impl App {
             join: kind == LaunchKind::JoinRunning,
             joined: kind == LaunchKind::JoinRunning,
             small_stream_input_only: small,
-            mic_only,
+            audio_only,
             settings: settings.clone(),
             identity,
             display,
@@ -1517,8 +1535,7 @@ impl App {
             pacing,
             vrr,
             gamepad_mask: pads.launch_mask(&settings),
-            playstation_mask: pads.launch_playstation_mask(&settings),
-            prepared_controllers: pads.launch_controllers(&settings),
+            launch_controllers: pads.launch_snapshot(&settings),
             controllers_from,
             network: self.launcher.network.clone(),
             pace: host.record.pace.clone(),
@@ -1531,6 +1548,7 @@ impl App {
             recovery: None,
             video_shown: false,
             confirm_replace: false,
+            pause_and_play: None,
             display_luminance: self
                 .current_hdr_calibration()
                 .map(nightjar_policy::hdr_calibration::to_display_luminance)
@@ -1598,19 +1616,25 @@ pub(crate) fn join_running_target(
         .as_ref()
         .and_then(|i| i.current_game_uuid.as_ref());
     if running_uuid.is_none()
-        && let Some(uuid) =
-            cli_app.filter(|candidate| host.record.app_settings(candidate, app_id).is_some())
+        && let Some(uuid) = cli_app.filter(|candidate| {
+            host.record.app_settings(candidate, app_id).is_some()
+                || host.record.game_maps(candidate, app_id).is_some()
+        })
     {
         app.uuid = uuid.to_owned();
     }
     app
 }
 
-/// The app a microphone-only session stands for in the stream's title and logs.
-pub(crate) fn mic_only_app() -> nightjar_core::http::App {
+/// The app an audio-only session stands for in the stream's title and logs.
+pub(crate) fn audio_only_app(direction: stream::AudioOnly) -> nightjar_core::http::App {
     nightjar_core::http::App {
-        name: tr("Microphone only").to_owned(),
-        id: MIC_ONLY_APP_ID,
+        name: match direction {
+            stream::AudioOnly::Microphone => tr("Microphone only"),
+            stream::AudioOnly::Speakers => tr("Speakers only"),
+        }
+        .to_owned(),
+        id: AUDIO_ONLY_APP_ID,
         hdr_supported: false,
         uuid: String::new(),
         host_index: None,

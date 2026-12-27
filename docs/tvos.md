@@ -7,12 +7,20 @@ Nightjar runs on Apple TV 4K with tvOS 17 or later. It uses the iPhone app’s V
 ## Controls
 
 - Use the Siri Remote’s clickpad to move focus. Press **Select** to open a game or text field. Hold **Select** on a game to see its options.
-- Press **Back** (Menu) to go back. During a stream, press **Play/Pause** to open the Control Center.
+- Press **Back** (Menu) to go back. Far down **Games** or **All games**, it first goes to the top of the page. During a stream, press **Play/Pause** to open the Control Center.
 - Connect an Xbox, DualSense, DualShock 4 or MFi controller with an extended gamepad profile to play. Nightjar keeps the remote out of the PC’s controller list. Button hints follow the remote, game controller or keyboard you used last.
 
-Settings lists each section separately. Apple TV leaves out Workstation Mode, touch controls, microphone and clipboard sharing, USB forwarding, file pickers, PIN setup and battery and mobile data options. When a link needs a browser, Nightjar shows the address so you can open it on another device.
+Settings lists each section separately. Apple TV leaves out Work, touch controls, microphone and clipboard sharing, USB forwarding, file pickers, PIN setup and battery and mobile data options. When a link needs a browser, Nightjar shows the address so you can open it on another device.
 
 Nightjar looks for a new stable release when it starts, at most every 12 hours, and says so. Download and sign it on your computer as before. Turn this off under Settings › App › **Check for updates automatically**.
+
+## HDR
+
+On an HDR TV, turn on **Settings › Video and Audio › Match Content › Match Dynamic Range** on Apple TV, or choose a **4K HDR** format. Nightjar requests HDR10 for HDR streams and calibration and releases the request afterwards. The TV may go black briefly while switching.
+
+If only **Match Frame Rate** is on, Nightjar may report HDR even when the TV stays in SDR. Check the TV’s picture mode before calibrating. PyroWave, 4:4:4 and shader upscaling use SDR on Apple TV.
+
+In HDR calibration, adjust with the clickpad, press **Select** to advance or **Menu** to go back, and hold **Select** to reset the current step. The hints follow the remote or controller you use. On a controller, **A** advances and **X** resets the step.
 
 ## Where settings are kept
 

@@ -53,6 +53,9 @@ final class StreamSettingsSearchAndSummaries {
         String section = StreamSettings.normalizeSection(
                 fragment.getArguments() == null ? null : fragment.getArguments().getString(StreamSettingsFragment.ARG_SECTION));
         boolean essentials = SettingsEssentials.showing(activity);
+        boolean customized = SettingsCustomized.showing(activity);
+        // Its rows show the settings' values, as results do.
+        if (customized) fragment.prepareSearchSummaries();
         String[] categories = StreamSettings.SECTIONS.get(section);
         int resultCount = 0;
         if (!query.isEmpty() && SettingsSearch.matches(query, fragment.getString(R.string.stream_presets),
@@ -85,6 +88,8 @@ final class StreamSettingsSearchAndSummaries {
             for (PreferenceCategory group : fragment.essentialGroups()) {
                 if (group.getPreferenceCount() > 0) screen.addPreference(group);
             }
+        } else if (customized) {
+            SettingsCustomized.fill(fragment, screen);
         } else if (query.isEmpty()) {
             for (PreferenceCategory category : fragment.searchCategories.keySet()) {
                 // A group whose rows are all folded waits for its More row (showGroups).
@@ -109,7 +114,7 @@ final class StreamSettingsSearchAndSummaries {
                 if (page != null && !query.isEmpty() && !fragment.hidden.contains(key)) screen.addPreference(link(fragment, page));
             }
         }
-        if (!query.isEmpty()) StreamSettingsChrome.stylePreferences(screen);
+        if (!query.isEmpty() || customized) StreamSettingsChrome.stylePreferences(screen);
         StreamSettingsChrome.spaceGroups(screen);
         // Attach/detach header views (Controller Studio card) before binding the new PreferenceScreen adapter.
         fragment.syncStudioCard();
@@ -145,7 +150,8 @@ final class StreamSettingsSearchAndSummaries {
             String heading = java.util.Objects.toString(heading(fragment, entry.getKey()), "");
             for (Preference pref : entry.getValue()) {
                 String key = pref.getKey();
-                if (fragment.hidden.contains(key) || key.startsWith(StreamSettings.MORE_PREFIX)) continue;
+                if (key.startsWith(StreamSettings.MORE_PREFIX)) continue;
+                if (fragment.hidden.contains(key) && !query.words.contains(SettingRules.provider(key))) continue;
                 String text = java.util.Objects.toString(pref.getSummary(), "") + "\n" + heading + "\n"
                         + java.util.Objects.toString(fragment.descriptions.get(key), "") + SettingsPreviews.keywords(pref);
                 List<String> phrases = SettingsSearch.phrases(key);
@@ -159,7 +165,7 @@ final class StreamSettingsSearchAndSummaries {
     }
 
     /** The section and group a result stands under. */
-    private static CharSequence heading(StreamSettingsFragment fragment, PreferenceCategory category) {
+    static CharSequence heading(StreamSettingsFragment fragment, PreferenceCategory category) {
         String section = StreamSettings.sectionOf(category.getKey());
         if (section == null) return category.getTitle();
         String title = fragment.getString(StreamSettings.sectionTitle(section));
@@ -206,7 +212,7 @@ final class StreamSettingsSearchAndSummaries {
     }
 
     /** A row that leads to the original setting, so its dependencies and dialog stay as they are. */
-    private static Preference link(StreamSettingsFragment fragment, Preference pref) {
+    static Preference link(StreamSettingsFragment fragment, Preference pref) {
         Preference link = new Preference(fragment.getActivity());
         PreferenceGroup home = fragment.homes.get(pref.getKey());
         String section = home == null ? null : StreamSettings.sectionOf(home.getKey());
@@ -298,10 +304,6 @@ final class StreamSettingsSearchAndSummaries {
                 value = fragment.getResources().getStringArray(R.array.mouse_mode_names)[MouseModeChoice.read(activity, prefs)];
             } else if (com.limelight.console.OpenPlay.SETTING.equals(pref.getKey())) {
                 value = startScreenName(activity, StartScreenChoice.read(prefs));
-            } else if (pref instanceof ConsoleModePreference) {
-                // The switch follows the start screen the row above it sets, without writing.
-                ((ConsoleModePreference) pref).followStored();
-                continue;
             } else if (StreamSettings.HOST_DISPLAY_KEY.equals(pref.getKey())) {
                 value = DisplayArrangementChoice.names(activity, true)[DisplayArrangementChoice.readMain(prefs)];
             } else if (StreamSettings.PACE_CALIBRATION_KEY.equals(pref.getKey())) {
@@ -316,10 +318,6 @@ final class StreamSettingsSearchAndSummaries {
                 if (prefs.getBoolean(AppTheme.HIGH_CONTRAST, false)) {
                     value = value + "\n" + fragment.getString(R.string.theme_high_contrast_note);
                 }
-            } else if (StreamSettings.AUTOMATIC_BITRATE_KEY.equals(pref.getKey())) {
-                // Off once the slider is moved; profiles and presets write the flag without this view.
-                setCheckedIfChanged((SwitchPreference) pref, !PreferenceConfiguration.isBitrateUserSet(prefs));
-                continue;
             } else if (SettingRules.TAGGED_SWITCHES.contains(pref.getKey())) {
                 // A switch has no value line; where it does nothing with the other settings it says why.
                 setSummaryIfChanged(pref, SettingRules.unusedReason(activity, pref.getKey(), prefs));

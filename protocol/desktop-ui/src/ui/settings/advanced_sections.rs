@@ -1,8 +1,8 @@
-//! Settings rows for Advanced and Debug sections.
+//! Settings rows for Expert and Debug sections.
 
 use super::*;
 
-/// Safe MCP client configuration JSON copied by the 1-click setup card in Settings → Advanced.
+/// Safe MCP client configuration JSON copied by the 1-click setup card in Settings → Expert.
 /// Never includes `--dev`, tokens, or secrets.
 pub const MCP_CLIENT_CONFIG_JSON: &str =
     r#"{"mcpServers":{"rubylight":{"command":"rubylight-mcp","args":["--target","auto"]}}}"#;
@@ -15,17 +15,19 @@ pub(super) fn draw_advanced_sections(
     ctx: &mut SectionsCtx<'_, '_>,
 ) {
     let layered = ctx.layered;
+    rows.section(ui, en("Expert"));
+    super::video_sections::draw_codec_rows(ui, s, rows, ctx);
+    let local_tools = !layered && !rows.tv;
     let links = &mut *ctx.links;
     let pace_pcs = ctx.pace_pcs;
     let test_pc = &mut *ctx.test_pc;
     let game_info_keys = &mut *ctx.game_info_keys;
     let mut open_page = ctx.open_page;
     let gpu_decoder_error = ctx.gpu_decoder_error.as_ref();
-    rows.section(ui, en("Advanced"));
     // Windows PCs with two GPUs, for the whole app, not a PC or a profile.
     #[cfg(windows)]
     if let Some((power_saving_name, high_performance_name)) =
-        (crate::platform_hooks::hooks().gpu_pair)().filter(|_| !layered)
+        (crate::platform_hooks::hooks().gpu_pair)().filter(|_| local_tools)
     {
         setting_row(
             ui,
@@ -45,19 +47,18 @@ pub(super) fn draw_advanced_sections(
                         format!("{} ({})", tr(choice.label()), high_performance_name)
                     }
                 };
-                Combo::from_id_salt("graphics_card")
-                    .selected_text(name(s.graphics_card))
-                    .show_ui(ui, |ui| {
-                        for choice in GraphicsCard::ALL {
-                            ui.selectable_value(&mut s.graphics_card, choice, name(choice));
-                        }
-                    })
-                    .response
+                widgets::choice(
+                    ui,
+                    "graphics_card",
+                    &mut s.graphics_card,
+                    GraphicsCard::ALL,
+                    name,
+                )
             },
         );
     }
     // Linux only (Windows draws with Direct3D 11), and for the whole app, not a PC or a profile.
-    if cfg!(target_os = "linux") && !layered {
+    if cfg!(target_os = "linux") && local_tools {
         setting_row(
             ui,
             s,
@@ -66,19 +67,27 @@ pub(super) fn draw_advanced_sections(
             "Renderer",
             "OpenGL cannot play HDR, upscaling, PyroWave, or 4:4:4 streams. Leave on Automatic to switch to Vulkan automatically when needed. Applies once nothing is streaming.",
             |ui, s| {
-                Combo::from_id_salt("renderer")
-                    .selected_text(tr(s.renderer.label()))
-                    .show_ui(ui, |ui| {
-                        for choice in crate::config::Renderer::ALL {
-                            ui.selectable_value(&mut s.renderer, choice, tr(choice.label()));
-                        }
-                    })
-                    .response
+                widgets::choice(
+                    ui,
+                    "renderer",
+                    &mut s.renderer,
+                    crate::config::Renderer::ALL,
+                    |v| tr(v.label()),
+                )
             },
         );
     }
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["native_decoders"],
+        "Native decoders",
+        "Uses the built-in hardware decoders instead of FFmpeg where available, and falls back to FFmpeg automatically when a stream cannot use it. Turn this off if playback glitches on your GPU; the change applies from the next stream.",
+        |ui, s| toggle(ui, &mut s.native_decoders),
+    );
     // Linux only, for the whole app: a console or kiosk box draws straight to the display (`kms`).
-    if cfg!(target_os = "linux") && !layered {
+    if cfg!(target_os = "linux") && local_tools {
         setting_row(
             ui,
             s,
@@ -87,14 +96,13 @@ pub(super) fn draw_advanced_sections(
             "Display output",
             "Choose desktop window or direct display output (KMS) when no desktop session is running. Applies on next launch.",
             |ui, s| {
-                Combo::from_id_salt("display_output")
-                    .selected_text(tr(s.display_output.label()))
-                    .show_ui(ui, |ui| {
-                        for choice in crate::config::DisplayOutput::ALL {
-                            ui.selectable_value(&mut s.display_output, choice, tr(choice.label()));
-                        }
-                    })
-                    .response
+                widgets::choice(
+                    ui,
+                    "display_output",
+                    &mut s.display_output,
+                    crate::config::DisplayOutput::ALL,
+                    |v| tr(v.label()),
+                )
             },
         );
         // A PC, game or profile can turn VRR on, and its page doesn't have this row.
@@ -113,7 +121,7 @@ pub(super) fn draw_advanced_sections(
     }
     // Desktop-only MCP computer-use safety controls, disabled by default and never overridable
     // per PC, game, or profile.
-    if !layered {
+    if local_tools {
         rows.group(en("AI troubleshooting"));
         setting_row(
             ui,
@@ -219,18 +227,31 @@ pub(super) fn draw_advanced_sections(
             },
         );
     }
-    // The player's own keys for SteamGridDB and IGDB, for the whole app: kept apart from the
-    // settings (`crate::game_info`), taken in when a field is left.
-    if !layered {
-        rows.group(en("Artwork and game info"));
-        let mut left = false;
-        let mut key_field = |ui: &mut Ui, value: &mut String| {
+    // Only list a provider the player asked for or already uses. Keep even the last
+    // cleared field until it loses focus, so removing an account is saved too.
+    if local_tools {
+        let art = Id::unique("game info artwork key");
+        let id = Id::unique("game info client id");
+        let secret = Id::unique("game info client secret");
+        let in_use = |key| ui.memory(|m| m.has_focus(key) || m.had_focus_last_frame(key));
+        let keep_art = game_info_keys.art() || in_use(art);
+        let keep_id = !game_info_keys.igdb_client_id.trim().is_empty() || in_use(id);
+        let keep_secret = !game_info_keys.igdb_client_secret.trim().is_empty() || in_use(secret);
+        let show_art = ctx.show_steamgriddb || keep_art;
+        let show_info = ctx.show_igdb || keep_id || keep_secret;
+        if show_art || show_info {
+            rows.group(en("Artwork and game info"));
+        }
+        let mut save = false;
+        let mut key_field = |ui: &mut Ui, field: Id, value: &mut String, secret: bool| {
             let response = ui
                 .scope(|ui| {
                     ui.visuals_mut().widgets.inactive.bg_stroke =
                         Stroke::new(1.0, *OUTLINE_VARIANT);
                     ui.add(
                         egui::TextEdit::singleline(value)
+                            .id(field)
+                            .password(secret)
                             .desired_width(280.0)
                             .char_limit(200)
                             .font(regular(text::BODY))
@@ -238,49 +259,56 @@ pub(super) fn draw_advanced_sections(
                     )
                 })
                 .inner;
-            left |= response.lost_focus();
+            // Clearing a key is an opt-out even if the row disappears on Back.
+            save |= response.lost_focus() || (response.changed() && value.trim().is_empty());
             response
         };
-        rows.action("steamgriddb_key");
-        setting_row(
-            ui,
-            s,
-            rows,
-            &[],
-            "SteamGridDB API key",
-            "Fetch missing cover art from SteamGridDB (sends game names). Leave empty to use only covers from your PC.",
-            |ui, _| {
-                let field = key_field(ui, &mut game_info_keys.steamgriddb);
-                links.push((COVER_KEY_LINK, field.clone()));
-                field
-            },
-        );
-        rows.action("igdb_client_id");
-        setting_row(
-            ui,
-            s,
-            rows,
-            &[],
-            "IGDB client ID",
-            "Fetch genres, themes, and playtimes from IGDB using a Twitch developer app (sends game names).",
-            |ui, _| key_field(ui, &mut game_info_keys.igdb_client_id),
-        );
-        rows.action("igdb_client_secret");
-        // Game facts need both: the secret does nothing until the client ID is set.
-        rows.applies(!game_info_keys.igdb_client_id.trim().is_empty(), || {
-            trf("Not used without {}", &[&tr("IGDB client ID")])
-        });
-        rows.held = !game_info_keys.igdb_client_secret.trim().is_empty();
-        setting_row(
-            ui,
-            s,
-            rows,
-            &[],
-            "IGDB client secret",
-            "Client secret paired with your IGDB client ID above.",
-            |ui, _| key_field(ui, &mut game_info_keys.igdb_client_secret),
-        );
-        if left {
+        if show_art {
+            rows.action("steamgriddb_key");
+            rows.held = keep_art;
+            setting_row(
+                ui,
+                s,
+                rows,
+                &[],
+                "SteamGridDB API key",
+                "Fetch missing cover art from SteamGridDB (sends game names). Leave empty to use only covers from your PC.",
+                |ui, _| {
+                    let field = key_field(ui, art, &mut game_info_keys.steamgriddb, true);
+                    links.push((COVER_KEY_LINK, field.clone()));
+                    field
+                },
+            );
+        }
+        if show_info {
+            rows.action("igdb_client_id");
+            rows.held = keep_id;
+            setting_row(
+                ui,
+                s,
+                rows,
+                &[],
+                "IGDB client ID",
+                "Fetch genres, themes, and playtimes from IGDB using a Twitch developer app (sends game names).",
+                |ui, _| key_field(ui, id, &mut game_info_keys.igdb_client_id, false),
+            );
+            rows.action("igdb_client_secret");
+            // Game facts need both: the secret does nothing until the client ID is set.
+            rows.applies(!game_info_keys.igdb_client_id.trim().is_empty(), || {
+                trf("Not used without {}", &[&tr("IGDB client ID")])
+            });
+            rows.held = keep_secret;
+            setting_row(
+                ui,
+                s,
+                rows,
+                &[],
+                "IGDB client secret",
+                "Client secret paired with your IGDB client ID above.",
+                |ui, _| key_field(ui, secret, &mut game_info_keys.igdb_client_secret, true),
+            );
+        }
+        if save {
             let trimmed = nightjar_policy::game_info::job::Keys {
                 steamgriddb: game_info_keys.steamgriddb.trim().to_owned(),
                 igdb_client_id: game_info_keys.igdb_client_id.trim().to_owned(),
@@ -346,17 +374,16 @@ pub(super) fn draw_advanced_sections(
         "PyroWave decoder",
         decoder_help,
         |ui, s| {
-            Combo::from_id_salt("pyrowave-decoder")
-                .selected_text(tr(s.pyrowave_decoder.label()))
-                .show_ui(ui, |ui| {
-                    for mode in [
-                        crate::config::PyroWaveDecoder::Cpu,
-                        crate::config::PyroWaveDecoder::Gpu,
-                    ] {
-                        ui.selectable_value(&mut s.pyrowave_decoder, mode, tr(mode.label()));
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "pyrowave-decoder",
+                &mut s.pyrowave_decoder,
+                [
+                    crate::config::PyroWaveDecoder::Cpu,
+                    crate::config::PyroWaveDecoder::Gpu,
+                ],
+                |v| tr(v.label()),
+            )
         },
     );
     rows.group(en("Decoder"));
@@ -369,14 +396,13 @@ pub(super) fn draw_advanced_sections(
         "Video decoding",
         "Automatic uses hardware GPU decoding with automatic fallback. Software forces CPU decoding.",
         |ui, s| {
-            Combo::from_id_salt("decoder")
-                .selected_text(decoder_name(s.decoder))
-                .show_ui(ui, |ui| {
-                    for decoder in [DecoderPreference::Auto, DecoderPreference::Software] {
-                        ui.selectable_value(&mut s.decoder, decoder, decoder_name(decoder));
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "decoder",
+                &mut s.decoder,
+                [DecoderPreference::Auto, DecoderPreference::Software],
+                decoder_name,
+            )
         },
     );
     rows.always();

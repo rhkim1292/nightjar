@@ -117,6 +117,81 @@ fn running_is_said_only_while_the_pc_says_so() {
     assert!(!shows(&f, &words));
 }
 
+/// The PC with a live session on a different device, selecting a game other than the first.
+fn another_player() -> Frames {
+    let mut f = home_with_games(2);
+    let pc = &mut f.hosts.list[0];
+    let native = files::tests::native("\"session.continue_here\"", false, false);
+    let mut info = files::tests::native_answer();
+    crate::hosts::merge_native(&mut info, Some(&native));
+    pc.info = Some(info);
+    pc.native.capabilities = Some(native);
+    pc.native.session = Some(serde_json::from_str(
+        r#"{"revision":7,"state":"streaming","owner":"other_device","app":null,"game_running":true,"actions":[],
+        "playing_on":{"device":"Phone","app":{"install_id":"INSTALL-1","app_id":1001,"title":"Game 01"}}}"#,
+    ).unwrap());
+    pc.apps = Apps::Loaded(Arc::new(vec![nightjar_policy::http::App {
+        uuid: "install-1".into(),
+        ..game(1001)
+    }]));
+    f.settle();
+    f
+}
+
+#[test]
+fn home_offers_the_other_players_game_through_the_checked_resume() {
+    for size in [vec2(1280.0, 720.0), vec2(393.0, 852.0)] {
+        let mut f = another_player();
+        f.size = size;
+        f.settle();
+        assert!(shows(&f, "Playing on Phone"), "{:?}", f.drawn);
+        assert!(shows(&f, "Continue here"));
+        let at = rect_of(&f, Id::unique("hero-play")).center();
+        let commands = f.click_at(at, egui::PointerButton::Primary);
+        assert!(matches!(
+            commands.as_slice(),
+            [Command::Launch {
+                app: 1001,
+                resume: true,
+                ..
+            }]
+        ));
+    }
+}
+
+#[test]
+fn an_old_or_unavailable_offer_never_names_the_other_device() {
+    for changed in 0..5 {
+        let mut f = another_player();
+        let pc = &mut f.hosts.list[0];
+        match changed {
+            0 => pc.reach = Reach::Offline,
+            1 => pc.native.error = Some("unreachable".into()),
+            2 => pc.info = Some(files::tests::native_answer()),
+            3 => {
+                pc.native
+                    .session
+                    .as_mut()
+                    .unwrap()
+                    .playing_on
+                    .as_mut()
+                    .unwrap()
+                    .app
+                    .install_id = "reassigned".into()
+            }
+            _ => {
+                pc.apps = Apps::Loaded(Arc::new(vec![nightjar_policy::http::App {
+                    uuid: "different".into(),
+                    ..game(1001)
+                }]))
+            }
+        }
+        f.settle();
+        assert!(!shows(&f, "Playing on Phone"), "{changed}: {:?}", f.drawn);
+        assert!(!shows(&f, "Continue here"));
+    }
+}
+
 /// Half open, iPhone Duo has the stage above its fold and the shelves below it.
 #[test]
 fn duo_keeps_the_stages_buttons_clear_of_the_fold() {
@@ -656,5 +731,586 @@ fn hero_stage_shots(look_name: &str, theme: Theme, high: bool) {
             }
             f.shoot(&dir, &name);
         }
+    }
+}
+
+/// The demo on an Apple TV, whose overscan takes from the page.
+fn on_an_apple_tv() -> Frames {
+    use crate::ui::safe_area::{MobileContext, SafeAreaInsets, set_mobile_context};
+    let mut f = demo_frames(vec2(960.0, 540.0));
+    f.native_ppp = 2.0;
+    f.l.tv = true;
+    f.l.input_source = crate::input_source::InputSource::Remote;
+    let safe = SafeAreaInsets {
+        top: 30.0,
+        bottom: 30.0,
+        left: 40.0,
+        right: 40.0,
+    };
+    set_mobile_context(
+        &f.ctx,
+        MobileContext {
+            safe,
+            keyboard_bottom: 0.0,
+            form: nightjar_policy::viewport_scale::FormFactor::Tv,
+            touch_device: false,
+            duo: None,
+        },
+    );
+    f
+}
+
+/// Past every scroll and fade.
+fn rest(f: &mut Frames) {
+    (0..8).for_each(|_| drop(f.settle()));
+}
+
+/// On an Apple TV, whose overscan takes from the page, the focused cover stands whole in the middle of the
+/// room under the bar in every layout, and Up at the end brings the whole stage back.
+#[test]
+fn a_tv_keeps_the_focused_row_in_the_middle() {
+    use crate::config::HomeLayout;
+    for layout in [HomeLayout::Rows, HomeLayout::Grid, HomeLayout::List] {
+        let mut f = on_an_apple_tv();
+        f.l.settings.home_layout = layout;
+        rest(&mut f);
+        let stage = placed(&f).stage;
+        let mut covers = 0;
+        for step in 0..8 {
+            f.press(Key::ArrowDown);
+            rest(&mut f);
+            let room = frame::page_rect(&f.ctx).with_min_y(frame::room_top(&f.ctx));
+            let at = rect_of(&f, focused(&f).expect("a focus"));
+            let what = format!("{layout:?}, step {step}: {:?} {at:?}", f.l.focused_key);
+            assert!(
+                at.top() >= room.top() && at.bottom() <= room.bottom(),
+                "{what} is cut by {room:?}"
+            );
+            let key = f.l.focused_key.clone().unwrap_or_default();
+            if key.contains(":game:") {
+                covers += 1;
+                // A shelf's or a first line's heading is centred with it.
+                let off = (at.center().y - room.center().y).abs();
+                assert!(off <= 25.0, "{what} is {off} off the middle of {room:?}");
+            }
+        }
+        assert!(covers >= 3, "{layout:?}");
+        let on_stage = |f: &Frames| {
+            let key = f.l.focused_key.as_deref();
+            key.is_some_and(|key| key.starts_with("hero-"))
+        };
+        for _ in 0..20 {
+            if on_stage(&f) {
+                break;
+            }
+            f.press(Key::ArrowUp);
+            rest(&mut f);
+        }
+        assert!(on_stage(&f), "{layout:?}: {:?}", f.l.focused_key);
+        assert_eq!(
+            placed(&f).stage,
+            stage,
+            "{layout:?}: the stage is whole again"
+        );
+    }
+}
+
+/// All games with its search field does as Home: the lines between the first and the last stand in the middle,
+/// and at the first the page is back at its top.
+#[test]
+fn a_tv_keeps_the_focused_line_of_all_games_in_the_middle() {
+    let mut f = on_an_apple_tv();
+    f.l.search_open = true;
+    f.l.go(Screen::AllGames);
+    rest(&mut f);
+    let mut tops = Vec::new();
+    for step in 0..12 {
+        let on_game =
+            f.l.focused_key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("game:"));
+        if on_game {
+            let at = rect_of(&f, focused(&f).expect("a focus"));
+            let room = frame::page_rect(&f.ctx).with_min_y(frame::room_top(&f.ctx));
+            assert!(
+                at.top() >= room.top() && at.bottom() <= room.bottom(),
+                "{step}: {at:?} {room:?}"
+            );
+            tops.push((
+                f.l.focused_key.clone(),
+                at.center().y - room.center().y,
+                f.l.page_scrolled,
+            ));
+        }
+        f.press(Key::ArrowDown);
+        rest(&mut f);
+    }
+    tops.dedup();
+    assert!(tops.len() >= 4, "{tops:?}");
+    for (key, off, _) in &tops[1..tops.len() - 1] {
+        assert!(off.abs() <= 1.0, "{key:?} is {off} off the middle");
+    }
+    let first = tops[0].clone();
+    for _ in 0..tops.len() - 1 {
+        f.press(Key::ArrowUp);
+        rest(&mut f);
+    }
+    assert_eq!(f.l.focused_key, first.0);
+    assert!(
+        f.l.page_scrolled < 1.0,
+        "the field shows again: {}",
+        f.l.page_scrolled
+    );
+}
+
+/// The page goes on beneath the button hints to the screen's bottom, and the focus still rests over them.
+#[test]
+fn a_tv_draws_the_next_row_down_to_the_screens_bottom() {
+    use crate::config::HomeLayout;
+    let mut f = on_an_apple_tv();
+    f.l.settings.home_layout = HomeLayout::Grid;
+    rest(&mut f);
+    for _ in 0..3 {
+        f.press(Key::ArrowDown);
+        rest(&mut f);
+    }
+    let page = frame::page_rect(&f.ctx);
+    assert!(page.bottom() < f.size.y, "the hints have their room");
+    let at = rect_of(&f, focused(&f).expect("a focus"));
+    assert!(at.bottom() <= page.bottom(), "{at:?} {page:?}");
+    let under = f
+        .shapes
+        .iter()
+        .find_map(|clipped| {
+            let seen = clipped.shape.visual_bounding_rect();
+            (clipped.clip_rect.bottom() >= f.size.y
+                && seen.top() > at.bottom()
+                && seen.top() < page.bottom()
+                && seen.bottom() > f.size.y
+                && seen.width() < at.width() * 1.5
+                && seen.width() > at.width() * 0.8)
+                .then_some(seen)
+        })
+        .expect("a cover reaches the screen's bottom");
+    let edge = pos2(under.center().x, page.bottom() - 3.0);
+    assert!(under.contains(edge), "{edge:?} over {under:?}");
+    let plate = rect_of(&f, Id::unique("hint-plate"));
+    assert!(plate.contains(edge), "{edge:?} in {plate:?}");
+    f.click_at(edge, egui::PointerButton::Primary);
+    assert_eq!(
+        f.l.screen,
+        Screen::Home,
+        "the top of the hint plate blocks clicks"
+    );
+    let pointer = pos2(
+        under.center().x,
+        f.size.y - frame::hints_at(&f.ctx).unwrap(),
+    );
+    assert!(under.contains(pointer));
+    f.click_at(pointer, egui::PointerButton::Primary);
+    assert_eq!(
+        f.l.screen,
+        Screen::Home,
+        "a click in the hints opens nothing"
+    );
+    f.click_at(pointer, egui::PointerButton::Secondary);
+    assert!(
+        matches!(f.l.dialog, Dialog::None),
+        "no menu under the hints"
+    );
+}
+
+fn shoot_page(f: &mut Frames, name: &str) {
+    if let Some(dir) = std::env::var_os("NIGHTJAR_SHOTS").map(std::path::PathBuf::from) {
+        std::fs::create_dir_all(&dir).expect("the folder for the screenshots");
+        f.shoot(&dir, name);
+    }
+}
+
+/// At the end of a grid the last two rows show whole, with no empty strip over the button hints.
+#[test]
+fn a_tv_shows_the_last_two_rows_whole() {
+    use crate::config::HomeLayout;
+    for (all_games, search) in [(false, false), (true, false), (true, true)] {
+        let mut f = on_an_apple_tv();
+        let library = Arc::make_mut(f.hosts.list[0].native.library.as_mut().unwrap());
+        library.revision = "end".into();
+        // One section of installed games.
+        let store = library.games.iter().find_map(|game| game.store.clone());
+        for (n, game) in library.games.iter_mut().enumerate() {
+            game.installed = Some(true);
+            game.store = store.clone().map(|store| {
+                let id = n.to_string();
+                rubylight_native_api::library::Store { id, ..store }
+            });
+            game.game_id = Some(format!("steam:{n}"));
+        }
+        f.l.settings.home_layout = HomeLayout::Grid;
+        if all_games {
+            f.l.search_open = search;
+            f.l.go(Screen::AllGames);
+        }
+        rest(&mut f);
+        let mut last = None;
+        let mut above = None;
+        for _ in 0..20 {
+            f.press(Key::ArrowDown);
+            rest(&mut f);
+            let on = focused(&f);
+            if on == last {
+                break;
+            }
+            above = std::mem::replace(&mut last, on);
+        }
+        let page = frame::page_rect(&f.ctx);
+        let (above, last) = (
+            rect_of(&f, above.expect("a row")),
+            rect_of(&f, last.expect("a row")),
+        );
+        shoot_page(&mut f, &format!("list-end-{all_games}-{search}"));
+        let what = format!("all games {all_games}, search {search}: {above:?} {last:?} {page:?}");
+        assert!(above.bottom() < last.top(), "{what}");
+        assert!(
+            last.height() >= cover_height(last.width()) + Caption::NAME.height() - 1.0,
+            "the last cover still has its name after the heading scrolls away: {what}"
+        );
+        assert!(above.top() >= frame::room_top(&f.ctx), "{what}");
+        let air = page.bottom() - last.bottom();
+        assert!((air - frame::NAMES_AIR).abs() <= 1.0, "{what}");
+        assert_eq!(frame::under_hints(&f.ctx), 0.0, "{what}");
+    }
+}
+
+/// On a TV the bar goes up with the games and is back at their top.
+#[test]
+fn a_tvs_bar_scrolls_away_with_the_games() {
+    use crate::config::HomeLayout;
+    let bar = Id::unique(("nav", "Games"));
+    for screen in [Screen::Home, Screen::AllGames] {
+        let mut f = on_an_apple_tv();
+        f.l.settings.home_layout = HomeLayout::Grid;
+        if screen == Screen::AllGames {
+            f.l.open(Screen::AllGames);
+        }
+        rest(&mut f);
+        let shown = rect_of(&f, bar);
+        assert_eq!(shown.top(), frame::bar_band(&f.ctx).min, "{screen:?}");
+        for _ in 0..4 {
+            f.press(Key::ArrowDown);
+            rest(&mut f);
+        }
+        shoot_page(&mut f, &format!("bar-gone-{}", screen == Screen::Home));
+        assert!(
+            rect_of(&f, bar).bottom() < 0.0,
+            "{screen:?}: the bar is gone"
+        );
+        let key = f.l.focused_key.clone();
+        f.press(Key::ArrowUp);
+        rest(&mut f);
+        assert_ne!(f.l.focused_key, key, "{screen:?}");
+        assert_ne!(f.l.focused_key.as_deref(), Some("top-Games"), "{screen:?}");
+        f.press(Key::ArrowDown);
+        rest(&mut f);
+        for _ in 0..12 {
+            if f.l.focused_key.as_deref() == Some("top-Games") {
+                break;
+            }
+            f.press(Key::ArrowUp);
+            rest(&mut f);
+        }
+        (0..8).for_each(|_| rest(&mut f));
+        assert_eq!(f.l.focused_key.as_deref(), Some("top-Games"), "{screen:?}");
+        assert!(f.l.page_scrolled < 1.0, "{screen:?}: {}", f.l.page_scrolled);
+        assert_eq!(rect_of(&f, bar), shown, "{screen:?}");
+    }
+}
+
+/// The ring round a heading keeps clear of the covers under it and of what is over it.
+#[test]
+fn a_headings_focus_ring_touches_nothing() {
+    let mut f = on_an_apple_tv();
+    rest(&mut f);
+    let on_heading = |f: &Frames| {
+        let key = f.l.focused_key.as_deref();
+        key.is_some_and(|key| key.starts_with("heading:"))
+    };
+    for _ in 0..8 {
+        if on_heading(&f) {
+            break;
+        }
+        f.press(Key::ArrowDown);
+        rest(&mut f);
+    }
+    assert!(on_heading(&f), "{:?}", f.l.focused_key);
+    shoot_page(&mut f, "heading-ring");
+    let row = rect_of(&f, focused(&f).expect("a focus"));
+    let rings = meshes_holding(&f.shapes, shade::FOCUS_RING_COLOR.get());
+    let ring = rings
+        .iter()
+        .find(|ring| ring.contains(row.center()) && ring.height() < row.height() * 1.5)
+        .expect("a ring round the heading");
+    assert!(
+        ring.top() >= row.top() + 4.0 && ring.bottom() <= row.bottom() - 4.0,
+        "{ring:?} in {row:?}"
+    );
+}
+
+/// The focus ring round `id`, once the focus is on it.
+fn ring_round(f: &mut Frames, id: Id) -> Rect {
+    f.ctx.memory_mut(|m| m.request_focus(id));
+    rest(f);
+    assert_eq!(focused(f), Some(id));
+    let at = rect_of(f, id);
+    meshes_holding(&f.shapes, shade::FOCUS_RING_COLOR.get())
+        .into_iter()
+        .find(|ring| ring.contains(at.center()) && ring.height() < at.height() * 1.5)
+        .expect("a ring")
+}
+
+/// The ring round the stage's title keeps clear of the words over and under it and of Play.
+#[test]
+fn the_titles_focus_ring_touches_nothing() {
+    for title in ["Hades", "The Witcher 3: Wild Hunt \u{2014} Remastered"] {
+        let mut f = on_an_apple_tv();
+        let library = Arc::make_mut(f.hosts.list[0].native.library.as_mut().unwrap());
+        library.revision = "ring".into();
+        let game = library
+            .games
+            .iter_mut()
+            .find(|g| g.app_id == HERO_APP as u32);
+        game.unwrap().title = title.into();
+        rest(&mut f);
+        let ring = ring_round(&mut f, Id::unique("hero-cover"));
+        shoot_page(&mut f, &format!("title-ring-{}", title.len()));
+        let at = placed(&f);
+        assert!(ring.bottom() < at.actions.top(), "{ring:?} {at:?}");
+        assert!(ring.top() > frame::bar_band(&f.ctx).max, "{ring:?}");
+        let stage = Id::unique("home-stage");
+        let mut lines = 0;
+        for id in [stage.with("status"), stage.with(("line", 0_usize))] {
+            if let Some(line) = f.ctx.read_response(id) {
+                lines += 1;
+                assert!(!ring.intersects(line.rect), "{ring:?} {:?}", line.rect);
+            }
+        }
+        assert!(lines > 0, "no line by the title");
+    }
+}
+
+/// The ring round the button that sets how Home looks keeps clear of the covers under it.
+#[test]
+fn the_view_buttons_focus_ring_touches_nothing() {
+    use crate::config::HomeLayout;
+    for layout in [HomeLayout::Rows, HomeLayout::Grid, HomeLayout::List] {
+        let mut f = on_an_apple_tv();
+        f.l.settings.home_layout = layout;
+        rest(&mut f);
+        for _ in 0..8 {
+            if f.ctx.read_response(Id::unique("home-view")).is_some() {
+                break;
+            }
+            f.press(Key::ArrowDown);
+            rest(&mut f);
+        }
+        let id = Id::unique("home-view");
+        let ring = ring_round(&mut f, id);
+        shoot_page(&mut f, &format!("view-ring-{layout:?}"));
+        let row = rect_of(&f, id);
+        assert!(
+            ring.top() >= row.top() + 4.0 && ring.bottom() <= row.bottom() - 4.0,
+            "{layout:?}: {ring:?} in {row:?}"
+        );
+    }
+}
+
+/// On a TV, Back far down the games goes to their top and to Games in the bar. The next one leaves.
+#[test]
+fn back_on_a_tv_goes_to_the_top_before_it_leaves() {
+    for (screen, tv) in [
+        (Screen::Home, true),
+        (Screen::AllGames, true),
+        (Screen::Home, false),
+        (Screen::AllGames, false),
+    ] {
+        let what = format!("{screen:?}, tv {tv}");
+        let mut f = home_with_games(80);
+        // A TV's Home has a shelf for each store.
+        let library = Arc::make_mut(f.hosts.list[0].native.library.as_mut().unwrap());
+        library.revision = "r2".into();
+        for (n, game) in library.games.iter_mut().enumerate() {
+            let store = ["steam", "epic", "gog", "xbox"][n % 4];
+            game.store = Some(rubylight_native_api::library::Store {
+                source: store.into(),
+                id: n.to_string(),
+                name: String::new(),
+            });
+            game.game_id = Some(format!("{store}:{n}"));
+        }
+        f.size = vec2(960.0, 540.0);
+        f.l.tv = tv;
+        f.l.settings.home_layout = crate::config::HomeLayout::Grid;
+        f.settle();
+        if screen == Screen::AllGames {
+            f.l.open(Screen::AllGames);
+            f.settle();
+        }
+        for _ in 0..6 {
+            pad_press(&mut f, Key::ArrowDown);
+            f.settle();
+        }
+        assert!(f.l.page_scrolled > 100.0, "{what}: {}", f.l.page_scrolled);
+        let left = |f: &Frames| match screen {
+            Screen::Home => matches!(f.l.dialog, Dialog::ConfirmExit),
+            _ => f.l.screen == Screen::Home,
+        };
+        let back = f.l.controller_key(&f.ctx, Key::Escape);
+        f.frame(back);
+        if tv {
+            assert!(!left(&f), "{what}: the first press stays");
+            assert_eq!(f.l.screen, screen, "{what}");
+            assert!(f.l.page_scrolled < 1.0, "{what}: {}", f.l.page_scrolled);
+            assert_eq!(focused(&f), Some(Id::unique(("nav", "Games"))), "{what}");
+            let back = f.l.controller_key(&f.ctx, Key::Escape);
+            f.frame(back);
+        }
+        assert!(left(&f), "{what}: at the top it leaves");
+    }
+}
+
+/// Artwork itself may have no text. Both grids keep the focused game's name on screen.
+#[test]
+fn a_tv_names_a_cover_after_the_heading_has_scrolled_away() {
+    for pc in [false, true] {
+        let mut f = if pc {
+            app_grid(80, 0)
+        } else {
+            home_with_games(80)
+        };
+        f.size = vec2(960.0, 540.0);
+        f.l.tv = true;
+        f.l.input_source = crate::input_source::InputSource::Remote;
+        let art = demo_art(&f.ctx, 0);
+        let Art::Ready(texture) = &art else {
+            unreachable!()
+        };
+        let host = &mut f.hosts.list[0];
+        let covers = Arc::make_mut(&mut host.art);
+        if pc {
+            covers.extend((1..=80).map(|id| (id, art.clone())));
+        } else {
+            let library = Arc::make_mut(host.native.library.as_mut().unwrap());
+            library.revision = "covers".into();
+            for entry in &mut library.games {
+                entry.artwork.cover = Some("cover".into());
+                covers.insert(entry.app_id as i32, art.clone());
+            }
+            f.l.open(Screen::AllGames);
+        }
+        rest(&mut f);
+        for _ in 0..4 {
+            pad_press(&mut f, Key::ArrowDown);
+            rest(&mut f);
+        }
+        let slot = focused_rect(&f);
+        assert!(f.l.page_scrolled > 200.0, "pc {pc}: {}", f.l.page_scrolled);
+        assert!(
+            meshes_drawn(&f).iter().any(|(m, _)| {
+                m.texture_id == texture.id() && slot.contains(m.calc_bounds().center())
+            }),
+            "pc {pc}: the focused cover has art"
+        );
+        let prefix = if pc { "App " } else { "Game " };
+        assert!(
+            visible(&f).iter().any(|(name, at)| {
+                name.starts_with(prefix)
+                    && slot.contains(at.center())
+                    && at.top() >= slot.top() + cover_height(slot.width())
+                    && at.bottom() <= frame::page_rect(&f.ctx).bottom()
+            }),
+            "pc {pc}: {slot:?} {:?}",
+            visible(&f)
+        );
+    }
+}
+
+/// A PC's list opens at its top while its first line fits there. Under the card of a first pairing it goes down
+/// only until that line shows whole, and Up brings it back to the same place.
+#[test]
+fn a_tv_opens_a_pcs_list_at_its_top() {
+    use crate::config::CardSize;
+    for size in [CardSize::Small, CardSize::Medium, CardSize::Large] {
+        for card in [false, true] {
+            let mut f = on_an_apple_tv();
+            f.l.settings.home_card_size = size;
+            let id = f.hosts.list[0].id;
+            f.l.settings.setup_card_host = card.then_some(id);
+            f.l.open(Screen::Apps(id));
+            rest(&mut f);
+            let page = frame::page_rect(&f.ctx);
+            let room = page.with_min_y(frame::bar_end(&f.ctx));
+            let key = f.l.focused_key.clone();
+            let at = rect_of(&f, focused(&f).expect("a focus"));
+            let scrolled = f.l.page_scrolled;
+            let what = format!("{size:?}, card {card}: {key:?} {at:?} {room:?}, {scrolled}");
+            assert!(
+                key.as_deref().is_some_and(|key| key.starts_with("app:")),
+                "{what}"
+            );
+            assert!(
+                at.top() >= room.top() && at.bottom() <= room.bottom(),
+                "{what}"
+            );
+            let least = (at.bottom() + scrolled - page.bottom()).max(0.0);
+            assert!(scrolled <= least + 10.0, "{what}");
+            if !card {
+                assert!(scrolled < 1.0, "{what}");
+            }
+            // From a second line of large covers egui's own Up finds the bar first.
+            if size == CardSize::Large {
+                continue;
+            }
+            f.press(Key::ArrowDown);
+            rest(&mut f);
+            assert_ne!(f.l.focused_key, key, "{what}");
+            f.press(Key::ArrowUp);
+            rest(&mut f);
+            assert_eq!(f.l.focused_key, key, "{what}");
+            assert!((f.l.page_scrolled - scrolled).abs() < 1.0, "{what}");
+        }
+    }
+}
+
+/// With a controller and Nightjar's own keys under the search, the first line of All games shows whole at every
+/// cover size, though the head, the keys and the line are together taller than the room.
+#[test]
+fn a_tvs_first_line_shows_whole_under_the_on_screen_keys() {
+    use crate::config::CardSize;
+    for size in [CardSize::Small, CardSize::Medium, CardSize::Large] {
+        let mut f = on_an_apple_tv();
+        f.l.settings.home_card_size = size;
+        f.l.input_source = crate::input_source::InputSource::Pad(crate::glyphs::Style::Xbox);
+        f.l.screen_keyboard = false;
+        f.l.search_open = true;
+        f.l.go(Screen::AllGames);
+        rest(&mut f);
+        assert_eq!(f.l.focused_key.as_deref(), Some("search-pad"), "{size:?}");
+        let on_game = |f: &Frames| {
+            let key = f.l.focused_key.as_deref();
+            key.is_some_and(|key| key.starts_with("game:"))
+        };
+        for _ in 0..12 {
+            if on_game(&f) {
+                break;
+            }
+            f.press(Key::ArrowDown);
+            rest(&mut f);
+        }
+        assert!(on_game(&f), "{size:?}: {:?}", f.l.focused_key);
+        let at = rect_of(&f, focused(&f).expect("a focus"));
+        let room = frame::page_rect(&f.ctx).with_min_y(frame::room_top(&f.ctx));
+        assert!(
+            at.top() >= room.top() && at.bottom() <= room.bottom(),
+            "{size:?}: {at:?} is cut by {room:?}"
+        );
     }
 }

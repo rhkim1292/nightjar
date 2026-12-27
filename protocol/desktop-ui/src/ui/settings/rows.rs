@@ -18,15 +18,7 @@ pub(super) fn mobile_bitrate_name(kbps: u32) -> String {
     }
 }
 
-/// A bitrate in the player's language: 12.5 Mbps, in German 12,5 Mbit/s.
-fn megabits(kbps: u32) -> String {
-    let number = (f64::from(kbps) / 1000.0).to_string();
-    if crate::strings::current().decimal_comma() {
-        trf("{} Mbps", &[&number.replace('.', ",")])
-    } else {
-        trf("{} Mbps", &[&number])
-    }
-}
+pub(super) use crate::strings::megabits;
 
 /// Which rows the page drew last, and since when each has been there.
 #[derive(Clone, Default)]
@@ -200,6 +192,9 @@ pub(in crate::ui) fn value_text_for(
             s.back_as_guide,
         )))
         .to_owned(),
+        "native_touchpad" | "exclusive_trackpad" if cfg!(target_os = "macos") => {
+            tr(trackpad_name((s.native_touchpad, s.exclusive_trackpad))).to_owned()
+        }
         "capture_system_keys" | "system_keys_fullscreen_only" => tr(system_keys_name(
             SystemKeys::from_saved(s.capture_system_keys, s.system_keys_fullscreen_only),
         ))
@@ -215,17 +210,16 @@ pub(in crate::ui) fn value_text_for(
         "width" | "height" | "native_scale" if s.width == 0 || s.height == 0 => {
             let scale = crate::stream_types::normalize_native_scale(s.native_scale);
             if scale == 100 {
-                trf("Native ({}x{})", &[&display.width, &display.height])
+                trf("Native ({} × {})", &[&display.width, &display.height])
             } else {
                 let (w, h) = crate::stream_types::scaled_native_resolution(*display, scale);
-                trf("Native {}% ({}x{})", &[&scale, &w, &h])
+                trf("Native {}% ({} × {})", &[&scale, &w, &h])
             }
         }
-        "width" | "height" | "native_scale" => format!("{}x{}", s.width, s.height),
+        "width" | "height" | "native_scale" => trf("{} × {}", &[&s.width, &s.height]),
         "fps" if s.fps == 0 => trf("Display ({} Hz)", &[&(display.refresh_hz.round() as u32)]),
         "fps" => trf("{} fps", &[&s.fps]),
-        "bitrate_kbps" if s.bitrate_kbps == 0 => tr("Automatic").to_owned(),
-        "bitrate_kbps" => megabits(s.bitrate_kbps),
+        "bitrate_kbps" => super::bitrate::value(s, *display, tv),
         "adaptive_quality" => tr(s.adaptive_quality.label()).to_owned(),
         "quality_min_short_edge" => short_edge_name(s.quality_min_short_edge),
         "quality_min_fps" => trf("{} fps", &[&s.quality_min_fps]),
@@ -285,9 +279,10 @@ pub(in crate::ui) fn value_text_for(
         "second_screen_width" | "second_screen_height" if s.second_screen_width == 0 => {
             tr("Second screen’s own size").to_owned()
         }
-        "second_screen_width" | "second_screen_height" => {
-            format!("{}x{}", s.second_screen_width, s.second_screen_height)
-        }
+        "second_screen_width" | "second_screen_height" => trf(
+            "{} × {}",
+            &[&s.second_screen_width, &s.second_screen_height],
+        ),
         "network_grace_ms" => network_grace_name(
             nightjar_policy::recovery::network_grace_choice_s(s.network_grace_ms),
         ),
@@ -353,16 +348,15 @@ pub(in crate::ui) fn value_text_for(
 }
 
 /// The main rows of each section, as `client/app/src/main/res/values/settings_tiers.xml` lists them
-/// by Android preference key, in `SETTINGS_SECTIONS` order. A test keeps the two equal.
+/// by Android preference key, in Android section order. A test keeps the two equal.
 pub(in crate::ui) const MAIN_KEYS: [(&str, &[&str]); SECTION_COUNT] = [
     (
-        "simple",
+        "essentials",
         &[
             "simple_smoothness",
             "simple_picture",
             "simple_screen",
             "simple_hdr",
-            "checkbox_console_home",
             "simple_back_to_recommended",
         ],
     ),
@@ -371,7 +365,6 @@ pub(in crate::ui) const MAIN_KEYS: [(&str, &[&str]); SECTION_COUNT] = [
         &[
             "list_resolution",
             "list_fps",
-            "automatic_bitrate",
             "seekbar_bitrate_kbps",
             "checkbox_enable_hdr",
         ],
@@ -439,6 +432,10 @@ pub(in crate::ui) const MAIN_KEYS: [(&str, &[&str]); SECTION_COUNT] = [
     (
         "advanced",
         &[
+            "video_format",
+            "list_hdr_format",
+            "sharp_color",
+            "checkbox_enable_sdr_10bit",
             "checkbox_phone_performance_hints",
             "list_decoder_cpu_warmup",
             "gpu_driver",
@@ -450,18 +447,16 @@ pub(in crate::ui) const MAIN_KEYS: [(&str, &[&str]); SECTION_COUNT] = [
 /// Every desktop row on both platforms and the Android preference it is: a setting's first key or
 /// an action row's name, then Android's key. A row is main when its match is in `MAIN_KEYS`.
 pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
-    // Recommended (the simple layer)
+    // Quick settings
     ("simple_smoothness", "simple_smoothness"),
     ("simple_picture", "simple_picture"),
     ("simple_hdr", "simple_hdr"),
-    ("simple_console", "checkbox_console_home"),
     ("simple_screen", "simple_screen"),
     ("simple_back", "simple_back_to_recommended"),
     // Video
     ("width", "list_resolution"),
     ("fps", "list_fps"),
     ("bitrate_kbps", "seekbar_bitrate_kbps"),
-    ("lower_bitrate", "lower_bitrate"),
     ("mobile_bitrate", "list_mobile_bitrate_kbps"),
     ("codec", "video_format"),
     ("hdr", "checkbox_enable_hdr"),
@@ -549,6 +544,7 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
     ),
     ("controller_audio", "checkbox_usb_dualsense_haptics"),
     ("usb_forwarding", "checkbox_usb_forwarding"),
+    ("usb_auto_forwarding", "checkbox_usb_auto_forwarding"),
     // Audio
     ("audio", "list_audio_config"),
     ("spatial_sound", "checkbox_spatial_sound"),
@@ -625,7 +621,7 @@ pub(in crate::ui) const DESKTOP_MAIN: [&str; 4] = [
 
 /// The action rows: they open a page or run a test and store nothing, so no setting key names them.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(in crate::ui) const ACTION_ROWS: [&str; 31] = [
+pub(in crate::ui) const ACTION_ROWS: [&str; 30] = [
     "mobile_bitrate",
     "hdr_calibration",
     "color_lut",
@@ -654,7 +650,6 @@ pub(in crate::ui) const ACTION_ROWS: [&str; 31] = [
     "steamgriddb_key",
     "igdb_client_id",
     "igdb_client_secret",
-    "simple_console",
     "simple_screen",
     "simple_back",
 ];
@@ -720,7 +715,7 @@ pub(in crate::ui) struct Rows<'a> {
     pub(super) open: &'static str,
     pub(super) section: &'static str,
     pub(super) group: &'static str,
-    /// The heading waiting for the first row drawn under it: the section's while searching
+    /// The heading waiting for the first row drawn under it: the section's while listing them all
     /// (true), a group's title (empty: a gap only).
     pub(super) heading: Option<(bool, &'static str)>,
     /// Each Reset or Keep button drawn, with the control of its row.
@@ -784,6 +779,9 @@ pub(in crate::ui) struct Rows<'a> {
     pub(super) preview_matched: bool,
     /// Previewable row ids whose visual details diagram is currently expanded.
     pub(super) open_previews: &'a mut Vec<&'static str>,
+    /// While "Customized only" is on, the rows it has listed so far
+    /// ([`SettingsView::customized_kept`]).
+    pub(super) customized: Option<&'a mut Vec<&'static str>>,
 }
 
 /// The fold row of the open section, drawn before its first folded row; its words come once the
@@ -805,6 +803,7 @@ impl Rows<'_> {
             self.open,
             self.more,
             self.searching(),
+            self.customized_only(),
         ))
     }
 
@@ -812,9 +811,32 @@ impl Rows<'_> {
         !self.query.is_empty()
     }
 
+    pub(super) fn customized_only(&self) -> bool {
+        self.customized.is_some()
+    }
+
+    /// Whether the rows come from every section (a search or "Customized only"), not the open one.
+    pub(super) fn listing(&self) -> bool {
+        self.searching() || self.customized_only()
+    }
+
+    /// Whether "Customized only", while it is on, leaves the row `id` out. A row it listed once stays.
+    pub(super) fn left_out(&mut self, id: &'static str, customized: bool) -> bool {
+        let Some(kept) = self.customized.as_deref_mut() else {
+            return false;
+        };
+        if kept.contains(&id) {
+            return false;
+        }
+        if customized {
+            kept.push(id);
+        }
+        !customized
+    }
+
     /// Whether this is the page of the essential settings.
     pub(super) fn essentials(&self) -> bool {
-        self.open == ESSENTIALS && !self.searching()
+        self.open == QUICK_SETTINGS && !self.listing()
     }
 
     /// Whether this pass over the sections leaves the row `id` to another one.
@@ -826,7 +848,7 @@ impl Rows<'_> {
     pub(super) fn section(&mut self, ui: &mut Ui, title: &'static str) {
         self.finish(ui);
         (self.section, self.group) = (title, "");
-        self.heading = self.searching().then_some((true, title));
+        self.heading = self.listing().then_some((true, title));
         (self.mains, self.folded) = (0, 0);
         self.always();
     }
@@ -840,7 +862,7 @@ impl Rows<'_> {
             _ => None,
         };
         self.heading = match section {
-            // Searching, with no row of the section drawn yet: the section's heading still comes first.
+            // Listing every section, with no row of this one drawn yet: the section's heading still comes first.
             Some(section) => Some((true, section)),
             None => Some((false, title)),
         };
@@ -935,9 +957,11 @@ impl Rows<'_> {
             && (self.ios
                 || !super::ios::is_ios_only(id)
                 || super::finger_tap_rows::here(id, self.touch_screen))
-            && (self.searching()
-                || self.section == self.open
-                || (self.open == ESSENTIALS && !self.elsewhere(id)))
+            && if self.essentials() {
+                !self.elsewhere(id)
+            } else {
+                self.listing() || self.section == self.open
+            }
     }
 
     /// Whether the row `id` is drawn; draws the fold and the headings waiting for it. An `idle`
@@ -961,7 +985,7 @@ impl Rows<'_> {
         // has none). Customized rows stay outside the fold so they remain easy to see and reset,
         // without masquerading as structural main rows (otherwise a section with no main rows
         // could hide later default rows after a customized row with no fold button to open them).
-        let structural_main = main_row(id) || (self.open == ESSENTIALS && !self.searching());
+        let structural_main = main_row(id) || (self.open == QUICK_SETTINGS && !self.listing());
         let folded = !structural_main && !cfg!(target_os = "tvos") && !pinned;
         // A section without structural main rows here (Advanced on most computers) lists its rows
         // straight away, as does one whose first rows come before a main one (a touch screen's in
@@ -972,7 +996,8 @@ impl Rows<'_> {
         } else if behind {
             self.folded += 1
         }
-        let browsing = !self.searching() && (self.section == self.open || self.open == ESSENTIALS);
+        let browsing =
+            !self.listing() && (self.section == self.open || self.open == QUICK_SETTINGS);
         if behind && browsing {
             // The rows it opens follow the main rows in the same card; the fold row ends it.
             self.fold_at = Some(at);
@@ -986,7 +1011,7 @@ impl Rows<'_> {
             self.also = answer.and_then(|answer| answer.hit.also);
             answer.is_some()
         } else {
-            browsing && !(behind && !self.more[at])
+            self.customized_only() || (browsing && !(behind && !self.more[at]))
         };
         if !visible {
             return false;
@@ -1037,6 +1062,12 @@ impl Rows<'_> {
             return *answer;
         }
         let mut texts = vec![tr(description), tr(self.section)];
+        if id == "bitrate_kbps" {
+            texts.push(tr("Automatic bitrate"));
+            if !(self.tv && super::tv::hides("lower_bitrate")) {
+                texts.push(tr("Adaptive bitrate"));
+            }
+        }
         if !self.group.is_empty() {
             texts.push(tr(self.group));
         }
@@ -1364,7 +1395,7 @@ mod tests {
         let mut open_previews = Vec::new();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let mut rows = Rows {
-                open: "Advanced",
+                open: "Expert",
                 query: Query::default(),
                 pass: 0,
                 hits: Vec::new(),
@@ -1380,7 +1411,7 @@ mod tests {
                 tv: false,
                 ios: false,
                 touch_screen: false,
-                section: "Advanced",
+                section: "Expert",
                 group: "",
                 heading: None,
                 only: &[],
@@ -1415,6 +1446,7 @@ mod tests {
                 preview_override: None,
                 preview_matched: false,
                 open_previews: &mut open_previews,
+                customized: None,
             };
             // Three non-main rows: default, then customized (pinned), then default.
             assert!(!main_row("mcp_computer_use_enabled"));

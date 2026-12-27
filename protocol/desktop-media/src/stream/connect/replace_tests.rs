@@ -26,7 +26,7 @@ pub(super) fn launch_plan() -> LaunchPlan {
         join: false,
         joined: false,
         small_stream_input_only: false,
-        mic_only: false,
+        audio_only: None,
         settings: Settings::default(),
         identity: Arc::new(ClientIdentity::generate().expect("an identity")),
         display: Display {
@@ -49,8 +49,7 @@ pub(super) fn launch_plan() -> LaunchPlan {
         pacing: PacingMode::Immediate,
         vrr: false,
         gamepad_mask: 0,
-        playstation_mask: 0,
-        prepared_controllers: String::new(),
+        launch_controllers: Default::default(),
         controllers_from: Default::default(),
         microphone_muted: false,
         bitrate_limit_kbps: 0,
@@ -60,6 +59,7 @@ pub(super) fn launch_plan() -> LaunchPlan {
         recovery: None,
         video_shown: false,
         confirm_replace: false,
+        pause_and_play: None,
         display_luminance: None,
         hdr_calibration: None,
         color_lut_store: Default::default(),
@@ -70,6 +70,165 @@ pub(super) fn launch_plan() -> LaunchPlan {
         start_or_resume: false,
         resume_bitrate_kbps: None,
         resume_quality: None,
+    }
+}
+
+/// A PC that asks for the controllers with the launch, and lets this device use them.
+const PREPARES_CONTROLLERS: &str = r#"<?xml version="1.0" encoding="utf-8"?><root status_code="200"><hostname>PC</hostname><uniqueid>uid</uniqueid><HttpsPort>47984</HttpsPort><ExternalPort>47989</ExternalPort><PairStatus>1</PairStatus><currentgame>7</currentgame><state>SUNSHINE_SERVER_BUSY</state><RustHostVersion>3.0.0</RustHostVersion><Permission>119480064</Permission><ControllerPreparation>1</ControllerPreparation></root>"#;
+
+// The PC says on the connecting thread that it runs another game than the launch thought: what the
+// launch tells it about the controllers is that game's too, and nothing where it is not asked.
+#[test]
+fn the_launch_describes_the_controllers_of_the_game_the_pc_runs() {
+    use crate::controller_layers::{ControlLayer, ScopeMaps};
+    let mut plan = launch_plan();
+    for (game, to) in [(7, 0x1000), (9, 0x2000)] {
+        let layer: ControlLayer =
+            serde_json::from_value(serde_json::json!({ "b16": to })).expect("a layer");
+        let maps = ScopeMaps::from([("usb:1532:0717".to_owned(), layer)]);
+        plan.record.save_game_maps("", game, maps);
+    }
+    plan.app.control = nightjar_core::http::AppControl::Resume;
+    // Thousands of unrelated game maps never enter the launch metadata. Even a One player
+    // stream can start without a pad, then get the right mappings when one connects.
+    for game in 100..2100 {
+        let layer: ControlLayer =
+            serde_json::from_value(serde_json::json!({ "b16": game })).expect("a layer");
+        plan.record
+            .save_game_maps("", game, ScopeMaps::from([("another".to_owned(), layer)]));
+    }
+    let described = |plan: &LaunchPlan, role| {
+        let mut request = LaunchRequest::default();
+        run::describe_controllers(&mut request, plan, role);
+        (request.playstation_mask, request.prepared_controllers)
+    };
+    let without = plan.info.clone();
+    plan.info = ServerInfo::parse(PREPARES_CONTROLLERS, 47989).expect("the answer parses");
+    assert_eq!(described(&plan, AppRole::Stream), (0, String::new()));
+    plan.settings.controllers = false;
+    assert!(plan.controller_layers().is_empty());
+    plan.settings.controllers = true;
+    assert!(!plan.controller_layers().is_empty(), "a pad can join later");
+    plan.launch_controllers = crate::gamepad::LaunchControllers::for_test("usb:1532:0717", 1 << 16);
+    for (running, buttons) in [
+        (7, 0x1000),
+        (9, 0x2000),
+        (8, nightjar_core::input::packets::button::PADDLE1),
+    ] {
+        plan.info.current_game = running;
+        let list = format!("0:2:0:{buttons}");
+        assert_eq!(described(&plan, AppRole::Stream), (1, list), "{running}");
+    }
+    assert_eq!(described(&plan, AppRole::RemoteMonitor).1, "");
+    plan.info = without;
+    assert_eq!(described(&plan, AppRole::Stream).1, "", "not a host's");
+}
+
+// From hosts.json to the wire on every desktop system: a game's page saved remaps, a "Resume" tile
+// starts the stream, and only the connecting thread hears which game the PC runs. The launch's
+// controller list, the controller's arrival and its paddles all follow that game.
+#[test]
+fn a_saved_games_remaps_reach_the_pc_from_the_launch_to_the_button() {
+    use crate::gamepad::Gamepads;
+    use crate::gamepad_types::Mapping;
+    use nightjar_core::control::HostCapabilities;
+    use nightjar_core::input::{InputQueue, packets::button};
+    use sdl3_sys::everything::*;
+    const PADDLES: [i32; 3] = [16, 17, 18];
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls on this test's thread; the descriptor outlives the attach.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+        desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+        desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+        desc.vendor_id = 0x1532;
+        desc.product_id = 0x0717;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+        desc.button_mask = (1u32 << SDL_GAMEPAD_BUTTON_COUNT.0) - 1;
+        desc.axis_mask = (1u32 << SDL_GAMEPAD_AXIS_COUNT.0) - 1;
+        desc.name = c"Nightjar test pad".as_ptr();
+        let id = SDL_AttachVirtualJoystick(&desc);
+        assert!(id.0 != 0, "{}", crate::sdl::error());
+        let mut pads = Gamepads::default();
+        pads.added(id).unwrap();
+        let key = pads.pads[0].key.clone();
+        let mut main = Mapping::default();
+        main.buttons[16] = Some(button::A);
+        main.buttons[17] = Some(button::A);
+        main.buttons[18] = Some(button::A);
+        pads.apply_pad_mapping(&key, &main);
+
+        // The PC changes the first two paddles; game 7 gives the second back and turns the third off.
+        let mut plan = launch_plan();
+        plan.record = serde_json::from_value(serde_json::json!({
+            "unique_id": "uid", "name": "PC", "address": "192.0.2.1",
+            "controller_maps": {
+                "pc": { key.clone(): { "b16": button::B, "b17": button::B } },
+                "id:7": { key.clone(): { "b17": "own", "b18": 0 } },
+                "id:9": { key.clone(): { "b16": button::X } },
+            },
+        }))
+        .expect("a saved PC");
+        plan.app.control = nightjar_core::http::AppControl::Resume;
+        plan.info = ServerInfo::parse(PREPARES_CONTROLLERS, 47989).expect("the answer parses");
+        plan.info.current_game = 9;
+        plan.launch_controllers = pads.launch_snapshot(&plan.settings);
+        plan.info.current_game = 7;
+
+        let mut request = LaunchRequest::default();
+        run::describe_controllers(&mut request, &plan, AppRole::Stream);
+        let listed = request.prepared_controllers.rsplit(':').next().unwrap();
+        let listed: u32 = listed.parse().expect("a list with one controller");
+        let paddles = button::PADDLE1 | button::PADDLE2 | button::PADDLE3;
+        assert_eq!(listed & paddles, button::PADDLE2, "the launch's list");
+
+        pads.set_layers(plan.controller_layers());
+        let mut queue = InputQueue::new(&HostCapabilities {
+            app_version: [7, 1, 431, -1],
+            feature_flags: 0x03,
+            ..Default::default()
+        });
+        pads.announce_all(&mut queue);
+        let sent = |queue: &mut InputQueue| {
+            let mut out = Vec::new();
+            queue.poll(std::time::Instant::now(), false, &mut out);
+            out.into_iter().map(|p| p.data).collect::<Vec<_>>()
+        };
+        let arrival = sent(&mut queue);
+        assert!(
+            arrival.iter().any(|p| p
+                .windows(4)
+                .any(|bytes| bytes == listed.to_le_bytes().as_slice())),
+            "the controller arrives with the buttons the launch announced"
+        );
+
+        let joystick = SDL_GetGamepadJoystick(pads.pads[0].handle);
+        let mut held = Vec::new();
+        for paddle in PADDLES {
+            for down in [true, false] {
+                SDL_SetJoystickVirtualButton(joystick, paddle, down);
+                SDL_UpdateJoysticks();
+                let mut event: SDL_Event = std::mem::zeroed();
+                while SDL_PollEvent(&mut event) {
+                    pads.handle(&event, &mut queue);
+                }
+                if down {
+                    let state = sent(&mut queue).into_iter().rfind(|p| p.len() >= 34);
+                    held.push(state.map_or(0, |p| {
+                        let half = |at: usize| u32::from(u16::from_le_bytes([p[at], p[at + 1]]));
+                        half(16) | half(30) << 16
+                    }));
+                }
+            }
+            sent(&mut queue);
+        }
+        assert_eq!(held, [button::B, button::PADDLE2, 0], "what the game gets");
+
+        pads.close_all();
+        SDL_DetachVirtualJoystick(id);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     }
 }
 
@@ -519,6 +678,72 @@ fn a_reconnect_of_a_join_never_joins() {
 }
 
 #[test]
+fn pause_and_play_reads_only_an_eligible_host_and_requires_the_same_offer_at_launch() {
+    use nightjar_core::http::HostCapabilities;
+    use nightjar_core::http::native_api::quick_suspend::{QuickSuspendStatus, SuspendState};
+
+    let mut plan = launch_plan();
+    let no_read = || panic!("ordinary hosts are not asked");
+    assert!(run::pause_offer(&plan, no_read).is_none());
+    let xml =
+        include_str!("../../../../../app/src/test/resources/protocol/rubylight-30-serverinfo.xml")
+            .replace(
+                "</root>",
+                "<QuickSuspendVersion>1</QuickSuspendVersion></root>",
+            );
+    plan.info.capabilities = HostCapabilities::from_server_info_xml(&xml).unwrap();
+    let native: NativeCapabilities = serde_json::from_str(
+        r#"{
+        "api_version":1,"host":{"name":"PC","version":"8.1.6","unique_id":"uid"},
+        "features":["session.quick_suspend","session.pause_and_play"],
+        "permissions":{"list":true,"view":true,"launch":true,"host_control":false}
+    }"#,
+    )
+    .unwrap();
+    crate::hosts_types::merge_native(&mut plan.info, Some(&native));
+    let status: QuickSuspendStatus = serde_json::from_str(
+        r#"{
+        "state":"ready","reason":"none","app_title":"Running","suspended_count":0,
+        "pause_and_play":"10672b53-d060-48bd-a9e2-72c543257acd"
+    }"#,
+    )
+    .unwrap();
+    let offer = run::pause_offer(&plan, || Some(status.clone())).unwrap();
+    plan.pause_and_play = Some(offer.clone());
+    let mut request = LaunchRequest::default();
+    let mut changed = offer.clone();
+    changed.generation = "fa0b0e47-7b35-4327-aea4-5c0eed13198f".into();
+    assert!(run::check_pause(&plan, &mut request, || Some(changed)).is_err());
+    let mut paused = status.clone();
+    paused.state = SuspendState::Suspended;
+    paused.suspended_count = 1;
+    let restored = run::pause_offer(&plan, || Some(paused.clone())).unwrap();
+    assert!(run::check_pause(&plan, &mut request, || Some(restored.clone())).is_err());
+    assert!(run::check_pause(&plan, &mut request, || None).is_err());
+    assert!(request.pause_and_play.is_none());
+    plan.resume = true;
+    assert!(run::pause_offer(&plan, no_read).is_none());
+    assert!(run::check_pause(&plan, &mut request, || panic!("no resume")).is_err());
+    plan.resume = false;
+    request.confirm_replace = true;
+    assert!(run::check_pause(&plan, &mut request, || panic!("no quit")).is_err());
+    request.confirm_replace = false;
+    run::check_pause(&plan, &mut request, || Some(offer)).unwrap();
+    assert_eq!(request.pause_and_play, status.pause_and_play);
+    assert!(!request.confirm_replace);
+
+    // After the second game quits, a fresh choice can leave the first one paused again.
+    plan.pause_and_play = Some(restored);
+    let mut next = LaunchRequest::default();
+    run::check_pause(&plan, &mut next, || {
+        run::pause_offer(&plan, || Some(paused))
+    })
+    .unwrap();
+    assert_eq!(next.pause_and_play, status.pause_and_play);
+    assert!(!next.confirm_replace);
+}
+
+#[test]
 fn only_the_launch_the_user_answered_confirms_the_replace() {
     use nightjar_core::http::Error;
     let prompt = Error::Status {
@@ -540,12 +765,21 @@ fn only_the_launch_the_user_answered_confirms_the_replace() {
     // A launch that already confirmed is not asked again: the refusal is shown.
     plan.confirm_replace = true;
     assert!(!asks_replace(&plan, AppRole::Stream, &prompt));
-    // A reconnect resumes and never carries the answer.
+    let confirmed = rejoin(plan.clone(), AppRole::Stream).expect("a plan");
+    assert!(confirmed.resume && !confirmed.confirm_replace);
+    plan.confirm_replace = false;
+    plan.pause_and_play = Some(nightjar_policy::quick_suspend::PauseOffer {
+        state: nightjar_core::http::native_api::quick_suspend::SuspendState::Ready,
+        title: "Game".into(),
+        generation: "10672b53-d060-48bd-a9e2-72c543257acd".into(),
+    });
+    assert!(!asks_replace(&plan, AppRole::Stream, &prompt));
+    // A reconnect resumes and never carries either answer.
     let rejoined = rejoin(plan.clone(), AppRole::Stream).expect("a plan");
-    assert!(rejoined.resume && !rejoined.confirm_replace);
+    assert!(rejoined.resume && !rejoined.confirm_replace && rejoined.pause_and_play.is_none());
     assert!(!asks_replace(&rejoined, AppRole::Stream, &prompt));
     let monitor = rejoin(plan, AppRole::RemoteMonitor).expect("a plan");
-    assert!(!monitor.resume && !monitor.confirm_replace);
+    assert!(!monitor.resume && !monitor.confirm_replace && monitor.pause_and_play.is_none());
 }
 
 #[test]
@@ -557,6 +791,35 @@ fn manual_monitor_and_input_only_rejoins_still_require_a_live_server_check() {
         assert!(next.reconnecting);
         assert!(!next.resume);
         assert!(next.recovery.is_none());
+    }
+}
+
+#[test]
+fn conventional_auto_uses_measurements_only_for_a_new_picture_stream() {
+    let mut plan = launch_plan();
+    plan.settings.stream_tips = true;
+    let may = |plan: &LaunchPlan| run::may_use_measured_start(plan, AppRole::Stream, false);
+    assert!(may(&plan));
+    assert!(!run::may_use_measured_start(&plan, AppRole::Stream, true));
+    for role in [AppRole::RemoteMonitor, AppRole::InputOnly] {
+        assert!(!run::may_use_measured_start(&plan, role, false));
+    }
+    for change in [
+        |p: &mut LaunchPlan| p.settings.bitrate_kbps = 20_000,
+        |p: &mut LaunchPlan| {
+            p.settings.lower_bitrate = nightjar_policy::choices::LowerBitrate::Keep
+        },
+        |p: &mut LaunchPlan| p.settings.stream_tips = false,
+        |p: &mut LaunchPlan| p.resume = true,
+        |p: &mut LaunchPlan| p.reconnecting = true,
+        |p: &mut LaunchPlan| p.start_or_resume = true,
+        |p: &mut LaunchPlan| p.resume_bitrate_kbps = Some(8_000),
+        |p: &mut LaunchPlan| p.bitrate_before_manual = Some(9_000),
+        |p: &mut LaunchPlan| p.join = true,
+    ] {
+        let mut other = plan.clone();
+        change(&mut other);
+        assert!(!may(&other));
     }
 }
 
@@ -603,40 +866,32 @@ fn sibling_launch_keeps_the_local_key_but_rejects_it_as_a_server_id() {
 }
 
 #[test]
-fn microphone_only_reconnects_minimized_and_is_no_recent_game() {
+fn audio_only_reconnects_minimized_and_is_no_recent_game() {
+    use crate::stream::AudioOnly;
     let mut plan = launch_plan();
     plan.record.unique_id = "uid".into();
     assert!(recent_game(&plan).is_some());
-    plan.mic_only = true;
-    assert!(
-        recent_game(&plan).is_none(),
-        "Microphone only is no game to continue"
-    );
-    plan.mic_only = false;
     plan.listed = false;
     assert!(
         recent_game(&plan).is_none(),
         "a resume with no name to list is no game to continue"
     );
     plan.listed = true;
-    plan.mic_only = true;
-    // It runs minimized or behind other windows by design.
-    let rejoined = automatic_rejoin(&plan, AppRole::InputOnly, true, true, 60_000, false, false)
-        .expect("a plan");
-    assert!(rejoined.mic_only && !rejoined.resume);
-    assert!(
-        automatic_rejoin(
-            &plan,
-            AppRole::InputOnly,
-            false,
-            false,
-            60_000,
-            false,
-            false
-        )
-        .is_none(),
-        "the setting is off"
-    );
+    for direction in [AudioOnly::Microphone, AudioOnly::Speakers] {
+        plan.audio_only = Some(direction);
+        assert!(recent_game(&plan).is_none());
+        assert_eq!(plan.role(), AppRole::InputOnly);
+        let rejoined = automatic_rejoin(&plan, plan.role(), true, true, 60_000, false, false)
+            .expect("an audio-only session reconnects even when minimized");
+        assert_eq!(rejoined.audio_only, Some(direction));
+        assert_eq!(rejoined.mic_only(), direction == AudioOnly::Microphone);
+        assert_eq!(rejoined.speakers_only(), direction == AudioOnly::Speakers);
+        assert!(!rejoined.resume);
+        assert!(
+            automatic_rejoin(&plan, plan.role(), false, false, 60_000, false, false).is_none(),
+            "the setting is off"
+        );
+    }
 }
 
 #[test]
@@ -766,29 +1021,64 @@ fn a_replace_prompt_hands_back_the_plan_to_launch_again() {
         )
         .unwrap();
         *lock(&connecting.shared.replaces) = read.playing_on;
+        *lock(&connecting.shared.pause_offer) = Some(nightjar_policy::quick_suspend::PauseOffer {
+            state: nightjar_core::http::native_api::quick_suspend::SuspendState::Ready,
+            title: "Hades".into(),
+            generation: "10672b53-d060-48bd-a9e2-72c543257acd".into(),
+        });
         sender
             .send(Err(ConnectError {
                 message: "refused".into(),
-                retryable: false,
                 asks_replace,
-                moved_to: None,
-                packed_refused: false,
-                cause: None,
+                ..ConnectError::default()
             }))
             .unwrap();
         match connecting.poll() {
             Err(ConnectFailed::ConfirmReplace { plan, played }) => {
                 assert!(asks_replace);
                 assert_eq!(played.map(|played| played.device).as_deref(), Some("TV"));
+                assert_eq!(plan.pause_and_play.as_ref().unwrap().title, "Hades");
+                assert!(lock(&connecting.shared.pause_offer).is_none());
                 assert!(plan.app.id == 9 && !plan.resume && !plan.confirm_replace);
             }
             Err(ConnectFailed::Message(message)) => {
                 assert!(!asks_replace);
                 assert_eq!(message, "refused");
             }
-            Err(ConnectFailed::Moved { .. } | ConnectFailed::PackedRefused(_)) | Ok(_) => {
+            Err(
+                ConnectFailed::Moved { .. }
+                | ConnectFailed::PackedRefused(_)
+                | ConnectFailed::AppMissing(_),
+            )
+            | Ok(_) => {
                 panic!("the launch failed")
             }
+        }
+    }
+}
+
+#[test]
+fn only_a_missing_game_changes_the_action_on_a_launch_404() {
+    for (reason, missing, guarded) in [
+        ("application not found", true, false),
+        ("application not found", true, true),
+        ("Endpoint not found", false, false),
+        ("Endpoint not found", false, true),
+    ] {
+        let (sender, result) = channel();
+        let mut pending = connecting(result, None);
+        sender
+            .send(Err(ConnectError::host_refused(404, reason, guarded)))
+            .unwrap();
+        let body = match pending.poll() {
+            Err(ConnectFailed::AppMissing(body)) if missing => body,
+            Err(ConnectFailed::Message(body)) if !missing => body,
+            _ => panic!("unexpected action for {reason}"),
+        };
+        if guarded && !missing {
+            assert_eq!(body, pause_unavailable_text());
+        } else {
+            assert!(body.contains(reason) && body.contains("404"));
         }
     }
 }
@@ -837,11 +1127,8 @@ fn a_stream_that_moved_stops_its_recovery_and_says_where_it_went() {
     // The refusal is final: not retried, and it wins over the end of the recovery window.
     let refusal = ConnectError {
         message: String::new(),
-        retryable: false,
-        asks_replace: false,
         moved_to: Some("TV".into()),
-        packed_refused: false,
-        cause: None,
+        ..ConnectError::default()
     };
     assert!(!refusal.retryable);
     let (sender, result) = channel();
@@ -872,11 +1159,8 @@ fn a_full_chroma_refusal_after_the_launch_hands_back_the_plan_to_start_again() {
         sender
             .send(Err(ConnectError {
                 message: "Could not start the stream".into(),
-                retryable: false,
-                asks_replace: false,
-                moved_to: None,
                 packed_refused,
-                cause: None,
+                ..ConnectError::default()
             }))
             .unwrap();
         match connecting.poll() {
@@ -892,6 +1176,65 @@ fn a_full_chroma_refusal_after_the_launch_hands_back_the_plan_to_start_again() {
     }
 }
 
+#[test]
+fn recovery_checks_the_bitrate_after_mobile_limits_and_reconnect_cuts() {
+    let mut plan = launch_plan();
+    plan.settings.bitrate_kbps = 40_000;
+    plan.bitrate_limit_kbps = 10_000;
+    assert_eq!(plan.trial_bitrate_kbps(), 10_000);
+    plan.bitrate_limit_kbps = 50_000;
+    assert_eq!(plan.trial_bitrate_kbps(), 40_000);
+    plan.bitrate_limit_kbps = 0;
+    assert_eq!(plan.trial_bitrate_kbps(), 40_000);
+    plan.resume_bitrate_kbps = Some(8_000);
+    assert_eq!(plan.trial_bitrate_kbps(), 8_000);
+    plan.settings.bitrate_kbps = 0;
+    assert_eq!(plan.trial_bitrate_kbps(), 0);
+}
+
+#[test]
+fn confirmed_local_playback_failure_can_only_resume_once_and_never_switches_a_codec() {
+    let (_sender, result) = channel();
+    let mut failed = connecting(result, None);
+    failed.settings.auto_reconnect = true;
+    failed.plan.settings.auto_reconnect = true;
+    failed.plan.settings.width = 0;
+    failed.plan.settings.height = 0;
+    failed.plan.settings.hdr = true;
+    failed.plan.settings.bitrate_kbps = 17_000;
+    failed.plan.settings.prefer_yuv444 = true;
+    failed.plan.settings.native_decoders = true;
+    failed.plan.confirm_replace = true;
+    failed.plan.start_or_resume = true;
+    assert!(failed.failed_video_rejoin(false).is_none());
+    failed
+        .shared
+        .notify(Notice::DecoderFailed("local decoder".into()));
+    assert!(failed.failed_video_rejoin(true).is_none());
+    let resume = failed.failed_video_rejoin(false).expect("a running game");
+    assert!(resume.resume && !resume.start_or_resume && !resume.confirm_replace);
+    assert!(resume.pause_and_play.is_none());
+    let mut retry = resume.recover_video(|_| true).expect("one attempt");
+    assert_eq!((retry.settings.width, retry.settings.height), (1280, 720));
+    assert_eq!(retry.settings.codec, failed.plan.settings.codec);
+    assert_eq!(retry.settings.bitrate_kbps, 17_000);
+    assert!(
+        !retry.settings.hdr && !retry.settings.prefer_yuv444 && !retry.settings.native_decoders
+    );
+    assert!(failed.plan.settings.hdr && failed.plan.settings.native_decoders);
+    let budget = retry.recovery.as_mut().unwrap();
+    assert_eq!(budget.take_video_restored(), Some(true));
+    assert_eq!(budget.take_video_restored(), None);
+    budget.reset_after(90_000);
+    assert!(
+        retry
+            .recover_video(|_| panic!("the trial was already undone"))
+            .is_none()
+    );
+    failed.cancel();
+    assert!(failed.failed_video_rejoin(false).is_none());
+}
+
 /// A launch that fails because no decoder could be set up shows the decoder's reason on the
 /// failed start, not the session's generic failure, which the toast leaving with it used to hide.
 #[test]
@@ -904,11 +1247,7 @@ fn a_launch_that_failed_on_its_decoder_says_why() {
     sender
         .send(Err(ConnectError {
             message: "Could not start the stream".into(),
-            retryable: false,
-            asks_replace: false,
-            moved_to: None,
-            packed_refused: false,
-            cause: None,
+            ..ConnectError::default()
         }))
         .unwrap();
     match failed.poll() {
@@ -924,11 +1263,7 @@ fn a_launch_that_failed_on_its_decoder_says_why() {
     sender
         .send(Err(ConnectError {
             message: "Could not start the stream".into(),
-            retryable: false,
-            asks_replace: false,
-            moved_to: None,
-            packed_refused: false,
-            cause: None,
+            ..ConnectError::default()
         }))
         .unwrap();
     assert!(
@@ -954,11 +1289,7 @@ fn a_render_device_lost_notice_is_kept_across_connect_poll() {
     sender
         .send(Err(ConnectError {
             message: "Could not start the stream".into(),
-            retryable: false,
-            asks_replace: false,
-            moved_to: None,
-            packed_refused: false,
-            cause: None,
+            ..ConnectError::default()
         }))
         .unwrap();
     assert!(
@@ -1046,7 +1377,9 @@ fn a_reconnect_with_another_shape_leaves_the_old_ones_bitrate_behind() {
 fn pyrowave_fallback_is_told_once_per_launch_across_reconnects() {
     use crate::config::CodecPreference;
     let mut launch = launch_plan();
-    launch.record.claim_notice(crate::config::NOTICE_PYROWAVE_FALLBACK);
+    launch
+        .record
+        .claim_notice(crate::config::NOTICE_PYROWAVE_FALLBACK);
     for codec in [CodecPreference::Auto, CodecPreference::Hevc] {
         launch.settings.codec = codec;
         assert_eq!(launch.pyrowave_notice(Some("HEVC")), None);

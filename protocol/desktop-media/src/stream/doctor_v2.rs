@@ -198,6 +198,7 @@ impl Streaming {
         self.settings.controllers = true;
         self.plan.settings.controllers = true;
         // As at a stream's start.
+        pads.set_layers(self.plan.controller_layers());
         pads.configure(&self.settings);
         pads.prepare_audio(self.controller_audio_available());
         pads.set_limit(self.facts.controller_limit);
@@ -210,7 +211,7 @@ impl Streaming {
     /// it only while the page that shows it is drawn: it reads the PC every [`PROBLEMS_EVERY`].
     pub fn pc_problems(&mut self, pads: &Gamepads) -> Page {
         let offered =
-            !self.plan.mic_only && self.plan.info.capabilities.has(Feature::StreamDoctorV2);
+            !self.audio_only() && self.plan.info.capabilities.has(Feature::StreamDoctorV2);
         self.read_doctor(PROBLEMS_EVERY, offered);
         if !offered {
             return Page::default();
@@ -236,7 +237,7 @@ impl Streaming {
             .report(self.started.elapsed().as_millis() as u64);
         let trial = self.trial_offer(&report);
         let busy = self.bitrate_busy || self.doctor_v2.applying;
-        let resize = self.facts.reconfigure && self.quality_mode == QualityMode::Off;
+        let resize = self.facts.reconfigure && self.quality_policy.is_none();
         let stream_kbps = self.facts.bitrate_kbps.max(0) as u32;
         let can =
             self.doctor_v2
@@ -352,7 +353,7 @@ impl Streaming {
             Step::Trial(offer) => self.health_trial(offer),
             Step::Mode(request) => {
                 // As the stream size's own Apply, which automatic quality holds.
-                if self.quality_mode != QualityMode::Off {
+                if self.quality_policy.is_some() {
                     return;
                 }
                 let before = self.quality_ceiling;

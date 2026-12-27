@@ -193,7 +193,7 @@ impl PrivacyCurtainControl {
     }
 }
 
-/// Formats one selectable host display label (`Friendly Name · 2560×1440`).
+/// Formats one selectable host display label (`Friendly Name · 2560 × 1440`).
 pub(crate) fn format_display_label(
     d: &nightjar_core::http::native_api::monitor_switch::StreamDisplayInfo,
 ) -> String {
@@ -204,7 +204,7 @@ pub(crate) fn format_display_label(
         base.to_owned()
     };
     if d.width > 0 && d.height > 0 {
-        format!("{title} · {}×{}", d.width, d.height)
+        format!("{title} · {} × {}", d.width, d.height)
     } else {
         title
     }
@@ -524,8 +524,8 @@ pub(crate) struct StreamOverlay {
     pub(crate) session_page: Option<session_page::Page>,
     pub(crate) session_link: String,
     pub(crate) session_page_requested: bool,
-    pub(crate) pending_exit: Option<session_page::HostExit>,
-    pub(crate) hints: session_page::Hints,
+    pub(crate) pending_exit: Option<page_hosts::PendingExit>,
+    pub(crate) session_snapshot: page_hosts::SessionSnapshot,
     /// The launch option for this game, including CLI and secondary display policy.
     pub(crate) disconnect_quits: bool,
     /// The held buttons while the menu is open, for its show/hide combo (`menu_combo::Gate`).
@@ -792,7 +792,7 @@ impl StreamOverlay {
                 s.is_focused(),
                 s.menu_visible,
                 curtain,
-                s.mic_only(),
+                s.audio_only(),
             )
     }
 
@@ -1601,7 +1601,7 @@ pub(crate) fn draw_overlay(
         .or_else(|| s.quick_suspend.banner().map(str::to_owned));
     let input_only = s.facts.role == nightjar_core::http::AppRole::InputOnly;
     let small_stream = s.small_stream_input_only();
-    let mic_only = s.mic_only();
+    let audio_only = s.audio_only();
     if !s.menu_visible && overlay.menu_was_visible {
         s.settle_bitrate_slider(
             nightjar_desktop_ui::stream_overlay_widgets::take_pending_bitrate_slider(&gui.ctx),
@@ -1623,7 +1623,7 @@ pub(crate) fn draw_overlay(
         && s.onscreen_pad_shown(pads)
         && !s.menu_visible
         && curtain.is_none()
-        && !mic_only
+        && !audio_only
         && !overlay.osc_editor.active
         && !overlay.pc_keyboard.visible;
     if s.mobile.osc_was_active && !osc_visible {
@@ -1658,7 +1658,7 @@ pub(crate) fn draw_overlay(
         && !osc_visible
         && !overlay.osc_editor.active
         && !overlay.pc_keyboard.visible
-        && !mic_only
+        && !audio_only
         && !input_only;
     let software_badge = s.software_badge().is_some();
     if !s.overlay_visible
@@ -1668,7 +1668,7 @@ pub(crate) fn draw_overlay(
         && !s.menu_visible
         && !leaving
         && curtain.is_none()
-        && !mic_only
+        && !audio_only
         && !floating_orb_shown
         && !osc_visible
         && !overlay.osc_editor.active
@@ -1768,7 +1768,7 @@ pub(crate) fn draw_overlay(
         || overlay.split_panel_shown()
         || other_hud.is_some()
         || overlay.split_connecting.is_some()
-        || mic_only
+        || audio_only
         || input_only
         || curtain.is_some()
         || overlay.floating_orb.dragging
@@ -1868,7 +1868,15 @@ pub(crate) fn draw_overlay(
             }
         }
         // The prompts of a stream without a picture stand on the HUD's surface, as the statistics do.
-        if mic_only {
+        if s.plan.speakers_only() {
+            ui::stream_hud::prompt(&ctx, "speakers-only", |ui| {
+                ui::stream_hud::heading(ui, tr("Speakers only"));
+                ui::stream_hud::line(ui, &s.facts.host_name);
+                if ui.button(tr("Stop")).clicked() {
+                    s.exit = Some(Exit::User);
+                }
+            });
+        } else if audio_only {
             ui::stream_hud::prompt(&ctx, "mic-only", |ui| {
                 ui::stream_hud::heading(
                     ui,
@@ -1902,7 +1910,7 @@ pub(crate) fn draw_overlay(
                 ui::stream_hud::line(ui, &title);
                 ui::stream_hud::line(ui, tr("Keyboard, mouse and controllers control the PC."));
                 if let Some(keys) = shortcuts::chord_for(Scope::Stream, Action::Disconnect) {
-                    ui::stream_hud::line(ui, &trf("{} disconnects", &[&keys.text()]));
+                    ui::stream_hud::line(ui, &trf("{} leaves the stream", &[&keys.text()]));
                 }
                 if small_stream {
                     let mbps = format!(
@@ -1912,7 +1920,7 @@ pub(crate) fn draw_overlay(
                     ui::stream_hud::line(
                         ui,
                         &trf(
-                            "The PC still streams small video (about {} Mbit/s); it isn’t shown.",
+                            "The PC sends a hidden video stream at about {} Mbps.",
                             &[&mbps],
                         ),
                     );
@@ -1932,7 +1940,9 @@ pub(crate) fn draw_overlay(
         if s.menu_visible && overlay.session_page.is_some() {
             // The page stands in the Control Center's frame, as a page a card opened does.
             let lines = page_hosts::connection_lines(s, &overlay.session_link);
-            let hints = overlay.hints;
+            let hints = overlay.session_snapshot.hints(s.host_id);
+            let target = s.quit_target();
+            let disconnect_quits = overlay.disconnect_quits;
             let mut outcome = session_ui::Outcome::Stay;
             if let Some(mut page) = overlay.session_page.take() {
                 control_center::show_page(
@@ -1944,7 +1954,8 @@ pub(crate) fn draw_overlay(
                     tr("Session and graphics"),
                     &title,
                     |ui| {
-                        outcome = session_ui::show(ui, &mut page, &lines, hints);
+                        outcome =
+                            session_ui::show(ui, &mut page, &lines, hints, &target, disconnect_quits);
                     },
                 );
                 overlay.session_page = Some(page);
@@ -1958,9 +1969,9 @@ pub(crate) fn draw_overlay(
                     // Back on the module's page, the card that opened this one has the focus again.
                     overlay.menu.center.restore_focus(&ctx);
                 }
-                session_ui::Outcome::Disconnect | session_ui::Outcome::Leave => {
-                    s.exit = Some(Exit::User)
-                }
+                session_ui::Outcome::Disconnect => s.exit = Some(Exit::User),
+                // The PC already carried out End or Quit. A saved quit-on-leave must not run a second action.
+                session_ui::Outcome::Leave => s.exit = Some(Exit::Ended(None)),
             }
         }
         if s.menu_visible && overlay.session_page.is_none() && s.shortcut_sheet.is_some() {
@@ -2169,6 +2180,9 @@ pub(crate) fn draw_overlay(
             let now_ms = overlay.radial_now_ms();
             let toggles = ui::radial_wheel::WheelToggles {
                 controller_mouse_active: pads.mouse_active(),
+                controller_mouse_available: s.controller_mouse_offered(pads),
+                screenshot_available: control_center::screenshot_available(s),
+                disconnect_quits: overlay.disconnect_quits,
                 virtual_keyboard_visible: overlay.pc_keyboard.visible,
                 stats_overlay_visible: s.overlay_visible,
                 dvr_available: s.dvr_menu().is_some_and(|entries| entries[0].enabled),
@@ -2863,18 +2877,18 @@ mod overlay_font_tests {
         let mut overlay = StreamOverlay::default();
         let base1 = stream::overlay::Compact {
             health: nightjar_policy::overlay::Health::Good,
-            text: "120.0 FPS · 5 ms RTT".to_owned(),
+            text: "120.0 fps · 5 ms RTT".to_owned(),
         };
         let first = overlay
             .compact_with_device_info_cached(&base1, Some(88), Some(*b"12:34"))
             .text
             .clone();
-        assert_eq!(first, "120.0 FPS · 5 ms RTT · 88% · 12:34");
+        assert_eq!(first, "120.0 fps · 5 ms RTT · 88% · 12:34");
 
         // Same revision + battery + clock reuses cached text even if base isn't re-evaluated.
         let base_different = stream::overlay::Compact {
             health: nightjar_policy::overlay::Health::Good,
-            text: "99.0 FPS".to_owned(),
+            text: "99.0 fps".to_owned(),
         };
         assert_eq!(
             overlay
@@ -2889,7 +2903,7 @@ mod overlay_font_tests {
             overlay
                 .compact_with_device_info_cached(&base_different, Some(88), Some(*b"12:34"))
                 .text,
-            "99.0 FPS · 88% · 12:34"
+            "99.0 fps · 88% · 12:34"
         );
 
         // Changing clock minute or battery percent also refreshes the cached line.
@@ -2897,7 +2911,7 @@ mod overlay_font_tests {
             overlay
                 .compact_with_device_info_cached(&base_different, Some(87), Some(*b"12:35"))
                 .text,
-            "99.0 FPS · 87% · 12:35"
+            "99.0 fps · 87% · 12:35"
         );
     }
 
@@ -2949,8 +2963,8 @@ mod overlay_font_tests {
             primary: false,
             current: false,
         };
-        assert_eq!(format_display_label(&d1), "LG UltraGear · 2560×1440");
-        assert_eq!(format_display_label(&d2), "Display 2 · 3840×2160");
+        assert_eq!(format_display_label(&d1), "LG UltraGear · 2560 × 1440");
+        assert_eq!(format_display_label(&d2), "Display 2 · 3840 × 2160");
 
         let mut ctl = MonitorSwitchControl::default();
         assert!(!ctl.can_show(), "hidden before host answers");

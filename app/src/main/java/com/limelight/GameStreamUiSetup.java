@@ -59,6 +59,7 @@ import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarPolicyJni;
 import com.limelight.preferences.EmulatedControllerPolicy;
 import com.limelight.preferences.HdrFormatChoice;
+import com.limelight.preferences.ControllerMapLayers;
 import com.limelight.preferences.ControllersChoice;
 import com.limelight.preferences.GlPreferences;
 import com.limelight.preferences.AppStreamSettings;
@@ -177,6 +178,9 @@ final class GameStreamUiSetup {
             SplitScreen.configureSide(game.prefConfig, game.getIntent());
         }
         GameDeviceFrameGeneration.apply(game.prefConfig, game.getIntent());
+        game.tombstonePrefs = DualScreen.crashRecord(game);
+        CrashAccounting.promoteUncleanStreamExit(game.tombstonePrefs, android.os.Process.myPid());
+        GameVideoRecovery.apply(game, game.tombstonePrefs);
         conn.showMenuHint(game.spinner);
         game.prefConfig.packed444 = PackedFallback.effective(
                 game.prefConfig.packed444, game.getIntent().getBooleanExtra(Game.EXTRA_PACKED_OFF, false));
@@ -206,8 +210,6 @@ final class GameStreamUiSetup {
                 game.prefConfig.vrr, game.prefConfig.fps,
                 DisplayFrameRatePolicy.maxRefreshRate(game.videoOutput.getVideoDisplay()));
         game.nativeTouchEnabled = game.prefConfig.touchMode == TouchMode.MULTI_TOUCH;
-        game.tombstonePrefs = DualScreen.crashRecord(game);
-        CrashAccounting.promoteUncleanStreamExit(game.tombstonePrefs, android.os.Process.myPid());
         game.streamOrientation = game.prefConfig.streamOrientation;
         game.lastWindowOrientation = game.getResources().getConfiguration().orientation;
         game.lifecycle.followConfiguration();
@@ -464,6 +466,7 @@ final class GameStreamUiSetup {
                 .setLaunchRefreshRateX100(launchRefreshRateX100)
                 .setRefreshRate(streamRefreshRate)
                 .setApp(game.app)
+                .setPauseAndPlay(game.getIntent().getStringExtra(Game.EXTRA_PAUSE_AND_PLAY))
                 .setResumeOnly(game.streamRecovery.isResumeOnlyStream())
                 .setAutomaticReconnect(game.streamRecovery.isRecoveryAttempt())
                 // The second screen comes back with the first one, which starts the game for both.
@@ -476,6 +479,8 @@ final class GameStreamUiSetup {
                 .setBitrate(smallStream ? NightjarPolicyJni.INPUT_ONLY_SMALL_BITRATE_KBPS : game.prefConfig.bitrate)
                 .setProbeFirstBitrate(false)
                 .setAutomaticBitrate(!smallStream && game.prefConfig.automaticBitrate)
+                .setMeasuredStart(mediaStream && !game.prefConfig.keepBitrate && game.sessionManualBitrate <= 0
+                        && !DualScreen.isSecond(game.getIntent()) && !SplitScreen.isSide(game.getIntent()))
                 .setBitrateLimit(game.adaptation.bitrateLimitKbps())
                 .setFecChoice(game.prefConfig.fecChoice).setRateChange(!smallStream)
                 .setOtherScreen(mediaStream && !smallStream ? game.videoOutput.screens.otherScreenAtLaunch() : null)
@@ -524,7 +529,8 @@ final class GameStreamUiSetup {
         game.streamRecovery.restoreMicrophoneMute();
         game.lifecycle.startCallAudioWatch();
         game.conn.setMicrophoneNoticeListener(() -> game.runOnUiThread(game.menuActions::showMicrophoneNotice));
-        game.controllerHandler = new ControllerHandler(game, game.conn, game, game.prefConfig);
+        game.controllerHandler = new ControllerHandler(game, game.conn, game, game.prefConfig,
+                ControllerMapLayers.Scope.of(game.getIntent().getStringExtra(Game.EXTRA_PC_UUID), game.app));
         game.controllerHandler.setControllerAddedListener(() -> game.sayControllersOff(1));
         game.controllerHandler.setPresenceListener(game::setPhysicalControllerConnected);
         game.physicalControllerConnected = game.controllerHandler.hasExternalControllers();
@@ -534,7 +540,12 @@ final class GameStreamUiSetup {
             @Override public boolean takesPadShortcuts() { return game.keyboardInput.takesPadShortcuts(); }
             @Override public void sendPadShortcut(int[] keys) { game.keyboardInput.sendPadShortcut(keys); }
         });
-        game.conn.setControllerPreparation(game.controllerHandler::prepareControllersForLaunch);
+        game.conn.setControllerPreparation(() -> {
+            // The PC has just said what it runs, which a Resume tile goes back to.
+            game.controllerHandler.setMapScope(ControllerMapLayers.Scope.played(
+                    game.getIntent().getStringExtra(Game.EXTRA_PC_UUID), game.app, game.conn.getHostDetails()));
+            return game.controllerHandler.prepareControllersForLaunch();
+        });
         ((android.hardware.display.DisplayManager) game.getSystemService(Context.DISPLAY_SERVICE))
                 .registerDisplayListener(game.inputDisplayListener, game.bitrateHandler);
         game.videoOutput.registerExternalDisplayListener();
@@ -670,6 +681,11 @@ final class GameStreamUiSetup {
     static void readCoverInto(Game game, GameConnection conn, ConnectingScreen screen) {
         if (screen != null && conn.connectingCover != null) { screen.showCover(conn.connectingCover); return; }
         Intent intent = game.getIntent();
+        Bitmap fromStage = screen == null ? null : com.limelight.console.GameLaunchArt.take(intent);
+        if (fromStage != null) {
+            conn.connectingCover = fromStage;
+            screen.showCover(fromStage);
+        }
         String uuid = intent.getStringExtra(Game.EXTRA_PC_UUID);
         String art = intent.getStringExtra(Game.EXTRA_APP_ART_KEY);
         if (uuid == null || art == null) return;
@@ -693,7 +709,7 @@ final class GameStreamUiSetup {
                 } else if (scaledMenu != null && scaledMenu != cover) {
                     scaledMenu.recycle();
                 }
-                boolean shown = screen != null && !screen.isDismissed();
+                boolean shown = fromStage == null && screen != null && !screen.isDismissed();
                 if (!game.connected && shown) {
                     conn.connectingCover = cover;
                 }

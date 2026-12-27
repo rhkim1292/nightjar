@@ -65,7 +65,7 @@ impl Streaming {
                     }
                 }
                 Notice::DecoderFailed(text) => {
-                    self.exit.get_or_insert(Exit::Ended(Some(text)));
+                    self.exit.get_or_insert(Exit::DecoderFailed(text));
                 }
                 Notice::RenderDeviceLost(text) => {
                     self.note_render_device_lost(text);
@@ -74,7 +74,7 @@ impl Streaming {
                     self.microphone = None;
                     self.microphone_muted = true;
                     // Microphone only says so where it says "Microphone on", not as muted.
-                    self.microphone_unavailable = self.plan.mic_only;
+                    self.microphone_unavailable = self.plan.mic_only();
                     // One toast per stream, like EchoCancelOff: the failure state above is
                     // reapplied per notice, the words only once.
                     if !self
@@ -151,13 +151,13 @@ impl Streaming {
                     }
                 }
                 Notice::Guests(answer) => {
+                    self.needs_redraw |= self.guests.redraw_for(&answer, self.menu_visible);
                     for toast in self.guests.answered(answer, Instant::now()) {
                         self.show_toast(toast);
                     }
                     if let Some(action) = self.guests.take_pending() {
                         self.guest_action(action);
                     }
-                    self.needs_redraw = true;
                 }
                 Notice::HostAudio(answer) => {
                     if let Err(error) = self.host_audio.answered(answer) {
@@ -235,6 +235,7 @@ impl Streaming {
                     match result {
                         Ok(kbps) => {
                             just_set = Some(requested);
+                            let before = self.facts.bitrate_kbps.max(0) as u32;
                             self.client_took_bitrate = true;
                             self.facts.bitrate_kbps = i32::try_from(kbps).unwrap_or(i32::MAX);
                             // Moved on since: the slider keeps where it stands.
@@ -250,6 +251,7 @@ impl Streaming {
                                     kbps,
                                     self.started.elapsed().as_millis() as u64,
                                 );
+                                self.note_smoother_rate(before, kbps);
                             } else {
                                 // A manual change replaces the doctor's trial, and a reconnect keeps it.
                                 // The set bitrate shows in the overlay and menu; no toast.
@@ -264,8 +266,10 @@ impl Streaming {
                         }
                     }
                 }
-                Notice::HealthTrial(outcome) => {
+                Notice::HealthTrial(outcome, automatic) => {
                     self.bitrate_busy = false;
+                    let before = outcome.live_kbps;
+                    let confirmed = outcome.result.is_ok();
                     let (kbps, toast) = doctor::finished(&mut self.doctor.trial, outcome);
                     if let Some(kbps) = kbps.filter(|kbps| *kbps > 0) {
                         self.client_took_bitrate = true;
@@ -284,7 +288,13 @@ impl Streaming {
                     if self.automatic_bitrate() {
                         self.doctor.trial.clear();
                     }
-                    self.show_toast(toast);
+                    if !automatic {
+                        self.show_toast(toast);
+                    } else if !confirmed {
+                        eprintln!("nightjar: skipped automatic bitrate trial: {toast}");
+                    } else if let Some(kbps) = kbps {
+                        self.note_smoother_rate(before, kbps);
+                    }
                 }
                 Notice::Doctor(answer) => self.doctor_answer(answer),
                 Notice::HardwareMetrics { generation, result } => {
@@ -576,7 +586,9 @@ impl Streaming {
                         rates.sync_host_link(cur, ceil);
                     }
                 }
-                if let Some(toast) = super::stats::link_notice_toast(
+                if self.settings.bitrate_kbps == 0 && notice.state != LinkState::Full {
+                    self.note_smoother_rate(notice.ceiling_kbps, notice.current_kbps);
+                } else if let Some(toast) = super::stats::link_notice_toast(
                     &notice,
                     self.link_lowered_told,
                     self.overlay_visible,

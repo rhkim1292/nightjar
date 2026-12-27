@@ -60,6 +60,7 @@ fn the_section_key_table_is_what_the_page_draws() {
         virtual_display: true,
         controller_mouse: true,
         gamepad_radial_wheel: true,
+        usb_forwarding: true,
         microphone: true,
         overlay: true,
         overlay_mode: crate::config::OverlayMode::Compact,
@@ -109,6 +110,22 @@ fn the_section_key_table_is_what_the_page_draws() {
             f.settle();
             let mut drawn = setting_keys(&f);
             drawn.dedup();
+            if *section == "Quick settings" {
+                assert_eq!(
+                    drawn,
+                    [
+                        "simple_smoothness",
+                        "bitrate_kbps",
+                        "simple_picture",
+                        "simple_hdr",
+                        "audio",
+                        "microphone",
+                        "controllers"
+                    ],
+                    "the projection borrows only the everyday rows"
+                );
+                continue;
+            }
             let listed: Vec<&str> = SECTION_KEYS[at]
                 .iter()
                 .map(|keys| keys[0])
@@ -148,7 +165,7 @@ fn a_pcs_games_and_profiles_pages_show_only_what_can_differ_there() {
         f.l.go(page);
         let mut drawn = Vec::new();
         for section in SETTINGS_SECTIONS {
-            if page != Screen::Settings && matches!(section, "App" | "Recommended" | "Advanced") {
+            if page != Screen::Settings && matches!(section, "App" | "Quick settings") {
                 continue;
             }
             f.l.settings_view.section = section;
@@ -196,7 +213,7 @@ fn pyrowave_brings_its_own_decoder_and_takes_10_bit_sdr_along() {
         let debug = setting_keys(&f);
         assert_eq!(debug.contains(&"pyrowave_decoder"), pyrowave, "{debug:?}");
         assert_eq!(debug.contains(&"decoder"), !pyrowave, "{debug:?}");
-        in_section(&mut f, "Video");
+        in_section(&mut f, "Expert");
         let video = setting_keys(&f);
         assert_eq!(video.contains(&"sdr_10bit"), !pyrowave, "{video:?}");
     }
@@ -216,7 +233,7 @@ fn the_developer_rows_and_diagnostics_are_in_debug() {
     for screen in [Screen::Settings, Screen::HostSettings(id)] {
         f.l.go(screen);
         for section in SETTINGS_SECTIONS {
-            if screen != Screen::Settings && matches!(section, "App" | "Recommended" | "Advanced") {
+            if screen != Screen::Settings && matches!(section, "App" | "Quick settings") {
                 continue;
             }
             f.l.settings_view.section = section;
@@ -240,21 +257,22 @@ fn the_developer_rows_and_diagnostics_are_in_debug() {
                 section == "Display & image",
                 "{screen:?} {section}: {drawn:?}"
             );
-            if section == "Advanced" {
+            if section == "Expert" {
+                assert!(drawn.contains(&"codec") && drawn.contains(&"sdr_10bit"));
                 // The renderer, display output and SteamOS dock recovery are Linux's choices for the whole app.
                 assert_eq!(
                     drawn.contains(&"renderer"),
-                    cfg!(target_os = "linux"),
+                    cfg!(target_os = "linux") && screen == Screen::Settings,
                     "{drawn:?}"
                 );
                 assert_eq!(
                     drawn.contains(&"display_output"),
-                    cfg!(target_os = "linux"),
+                    cfg!(target_os = "linux") && screen == Screen::Settings,
                     "{drawn:?}"
                 );
                 assert_eq!(
                     drawn.contains(&"steamos_dock_vrr_recovery"),
-                    cfg!(target_os = "linux"),
+                    cfg!(target_os = "linux") && screen == Screen::Settings,
                     "{drawn:?}"
                 );
                 assert!(!drawn.contains(&"cursor_shapes"), "{screen:?}: {drawn:?}");
@@ -466,6 +484,7 @@ fn sharper_colored_text_is_one_choice_hidden_under_pyrowave() {
         prefer_yuv444: true,
         ..Settings::default()
     });
+    in_section(&mut f, "Expert");
     open_folds(&mut f);
     assert!(
         row_words(&f, "4:4:4 full color").contains(&"On") && shows(&f, "10-bit SDR color"),
@@ -522,6 +541,7 @@ fn a_pcs_own_value_on_a_hidden_row_comes_back_with_its_row() {
         Some(serde_json::from_str(r#"{"codec":"PyroWave","prefer_yuv444":true}"#).unwrap());
     let id = f.hosts.list[0].id;
     f.l.open_host_settings(id, &f.hosts.list[0]);
+    f.l.settings_view.section = "Expert";
     f.settle();
     let row_reset = |f: &Frames, row: &str| {
         let prefix = format!("Reset {row} to its default,");
@@ -716,7 +736,7 @@ fn a_pcs_value_without_a_row_counts_and_clears() {
         "{:?}",
         f.drawn
     );
-    click_text(&mut f, "Reset overrides");
+    click_text(&mut f, "Use defaults");
     click_text(&mut f, "Clear all");
     assert!(
         f.l.edit_overrides.is_empty() && shows(&f, "Using main settings"),
@@ -961,7 +981,8 @@ fn the_controller_editor_keeps_every_key_and_default() {
             "disable_ui_gamepad",
             "control_center_scale",
             "controller_audio",
-            "usb_forwarding"
+            "usb_forwarding",
+            "usb_auto_forwarding"
         ]
     );
     let d = Settings::default();
@@ -993,6 +1014,7 @@ fn the_controller_editor_keeps_every_key_and_default() {
             && !d.back_as_guide
             && !d.controller_audio
             && !d.usb_forwarding
+            && d.usb_auto_forwarding
     );
     assert_eq!(d.rumble_feel, nightjar_policy::rumble::RumbleFeel::Standard);
     assert_eq!(
@@ -1039,13 +1061,13 @@ fn ios_settings_hides_desktop_rows_and_shows_mobile_rows() {
     open_folds(&mut f);
     assert!(!shows(&f, "Minimize to system tray"), "{:?}", f.drawn);
 
-    f.l.settings_view.section = "Video";
+    f.l.settings_view.section = "Expert";
     f.settle();
     open_folds(&mut f);
     assert!(!shows(&f, "Native decoders"), "{:?}", f.drawn);
 
     // No other app on the device can reach Nightjar to control it.
-    f.l.settings_view.section = "Advanced";
+    f.l.settings_view.section = "Expert";
     f.settle();
     open_folds(&mut f);
     assert!(!shows(&f, "Enable MCP computer use"), "{:?}", f.drawn);
@@ -1054,6 +1076,9 @@ fn ios_settings_hides_desktop_rows_and_shows_mobile_rows() {
         "{:?}",
         f.drawn
     );
+    assert!(!shows(&f, "SteamGridDB API key"), "{:?}", f.drawn);
+    f.l.game_info_keys.steamgriddb = "configured".into();
+    f.settle();
     assert!(shows(&f, "SteamGridDB API key"), "{:?}", f.drawn);
 }
 
@@ -1388,14 +1413,14 @@ fn lower_bitrate_open_screenshot() {
     let at = f
         .placed
         .iter()
-        .find(|(t, ..)| t == "PC default")
+        .find(|(t, ..)| t == "Auto")
         .expect("the row's value")
         .1
         .center();
     f.click_at(at, egui::PointerButton::Primary);
     f.settle();
     assert!(
-        f.placed.iter().any(|(t, ..)| t == "Off (fixed bitrate)"),
+        f.placed.iter().any(|(t, ..)| t == "Manual"),
         "the list is open"
     );
     assert!(
@@ -1505,6 +1530,22 @@ fn desktop_menu_and_quit_combo_pickers_exclude_each_other() {
         1,
         "active menu combo omitted from quit picker"
     );
+}
+
+#[test]
+fn the_game_controller_section_offers_automatic_usb_only_with_forwarding() {
+    for enabled in [false, true] {
+        let mut f = settings_with(Settings {
+            usb_forwarding: enabled,
+            ..Settings::default()
+        });
+        let host = &f.hosts.list[0];
+        f.l.open_app_settings(host.id, host, game(1000));
+        open_folds(&mut f);
+        in_section(&mut f, "Controller");
+        assert!(shows(&f, "USB forwarding"));
+        assert_eq!(shows(&f, "Automatic USB forwarding"), enabled);
+    }
 }
 
 #[test]

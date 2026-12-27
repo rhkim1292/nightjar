@@ -76,6 +76,7 @@ public class SettingsCatalogGen {
     static final String SPATIAL_SOUND_PREF_STRING = "checkbox_spatial_sound";
     static final String SOUND_AS_MEDIA_PREF_STRING = "checkbox_sound_as_media";
     static final String USB_FORWARDING_PREF_STRING = "checkbox_usb_forwarding";
+    static final String USB_AUTO_FORWARDING_PREF_STRING = "checkbox_usb_auto_forwarding";
     static final String VIDEO_FORMAT_PREF_STRING = "video_format";
     static final String ONSCREEN_CONTROLLER_PREF_STRING = "checkbox_show_onscreen_controls";
     static final String ONLY_L3_R3_PREF_STRING = "checkbox_only_show_L3R3";
@@ -386,8 +387,7 @@ public class SettingsCatalogGen {
             {"simple_picture", "blurry", "blocky picture", "compression"},
             {"list_resolution", "4k", "1440p", "1080p", "ultrawide", "wrong resolution", "aspect ratio"},
             {"list_fps", "120 fps", "60 fps", "120 hz", "144 hz"},
-            {"seekbar_bitrate_kbps", "blocky picture", "blurry", "compression", "bandwidth", "mbps"},
-            {"lower_bitrate", "dynamic bitrate", "unstable wifi", "lag spikes"},
+            {"seekbar_bitrate_kbps", "blocky picture", "blurry", "bandwidth", "mbps", "automatic bitrate", "adaptive bitrate"},
             {"list_mobile_bitrate_kbps", "data usage", "5g", "lte", "cellular", "roaming"},
             {"video_format", "h265", "h264", "hevc", "av1", "pyrowave"},
             {"hdr_calibration", "hdr too dark", "washed out colors", "nits", "brightness", "tone mapping"},
@@ -438,6 +438,7 @@ public class SettingsCatalogGen {
             {"checkbox_usb_dualsense", "ps5 controller", "adaptive triggers", "wired controller"},
             {"checkbox_usb_dualsense_haptics", "ps5 controller", "adaptive triggers", "controller speaker"},
             {"checkbox_usb_forwarding", "steering wheel", "racing wheel", "flight stick", "usb passthrough"},
+            {"checkbox_usb_auto_forwarding", "auto attach"},
             {"list_audio_config", "surround sound", "5.1", "7.1", "stereo", "home theater"},
             {"checkbox_spatial_sound", "3d sound", "3d audio", "head tracking", "virtual surround", "airpods", "galaxy buds"},
             {"checkbox_host_audio", "no sound on pc", "mute pc", "pc speakers", "sound on both"},
@@ -462,7 +463,7 @@ public class SettingsCatalogGen {
             {"checkbox_enable_pip", "small window", "pip", "multitasking"},
             {"checkbox_input_only_any_host", "controller only", "no video", "remote control"},
             {"theme", "dark mode", "light mode", "oled black", "colors"},
-            {"list_open_on_start", "autostart", "skip home", "open game directly"},
+            {"list_open_on_start", "autostart", "skip home", "open game directly", "console mode"},
             {"pin_lock", "password", "parental control", "kids", "child lock"},
             {"backup_and_sync", "export settings", "new phone", "import"},
             {"list_ui_scale", "small text", "font size", "text size", "bigger"},

@@ -62,9 +62,8 @@ pub struct LaunchPlan {
     pub joined: bool,
     /// Input-only on a PC without its own mode: an ordinary small stream, shown and played nowhere.
     pub small_stream_input_only: bool,
-    /// An input-only session that carries only this device's microphone (`Feature::MicOnly`):
-    /// nothing is shown or played, and no input goes to the PC.
-    pub mic_only: bool,
+    /// A one-way audio session carries neither a picture nor input.
+    pub audio_only: Option<AudioOnly>,
     pub settings: Settings,
     pub identity: Arc<ClientIdentity>,
     pub display: Display,
@@ -95,9 +94,8 @@ pub struct LaunchPlan {
     pub pacing: PacingMode,
     pub vrr: bool,
     pub gamepad_mask: u32,
-    /// The PlayStation controllers among the gamepads (`psmap`).
-    pub playstation_mask: u32,
-    pub prepared_controllers: String,
+    /// Controller hardware at launch, without any SDL or HID handles.
+    pub launch_controllers: crate::gamepad::LaunchControllers,
     /// The settings layer that made the "Controllers" choice, for the start's notice when it is Off.
     pub controllers_from: crate::app_types::ControllersFrom,
     pub microphone_muted: bool,
@@ -114,6 +112,8 @@ pub struct LaunchPlan {
     pub video_shown: bool,
     /// The user confirmed closing the running app for this launch (`rlConfirmReplace`).
     pub confirm_replace: bool,
+    /// Present only on the replacement question or its explicit Pause and play answer.
+    pub pause_and_play: Option<nightjar_policy::quick_suspend::PauseOffer>,
     /// The display's luminance for hosts other than Rubylight (`sdl::launch_luminance`).
     pub display_luminance: Option<nightjar_core::http::DisplayLuminance>,
     /// Per-display HDR calibration volume (`rlHdrMinMillinits`, `rlHdrPeakNits`, `rlHdrMaxFallNits`),
@@ -150,7 +150,75 @@ pub enum StartBitrate {
     Kept(u32),
 }
 
+/// The direction of a pictureless, audio-only session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioOnly {
+    Microphone,
+    Speakers,
+}
+
 impl LaunchPlan {
+    /// Turn an ordinary resume into the one simpler playback attempt for this stream.
+    /// Never change a saved choice, the requested codec, or a bitrate set in the menu.
+    pub fn recover_video(mut self, restore_trial: impl FnOnce(&mut Self) -> bool) -> Option<Self> {
+        let budget = self.recovery.as_ref()?;
+        if !self.resume || self.start_or_resume || !budget.allows_attempt(recovery::now_ms()) {
+            return None;
+        }
+        let settings = &self.settings;
+        let (width, height, fps, _) = super::stream_mode(settings, self.display);
+        let native = settings.width == 0 || settings.height == 0;
+        let [w, h, rate] = nightjar_policy::recovery::video_retry(
+            settings.auto_reconnect,
+            budget.video_tried(),
+            self.role() == AppRole::Stream && !self.join && !self.joined && !settings.dual_screen,
+            settings.codec.is_pyrowave(),
+            [
+                if native { width } else { 0 },
+                if native { height } else { 0 },
+                if settings.fps == 0 { fps } else { 0 },
+            ],
+        )?;
+        let restored = restore_trial(&mut self);
+        self.recovery.as_mut()?.note_video_retry(restored);
+        let settings = &mut self.settings;
+        if w != 0 && h != 0 {
+            (settings.width, settings.height) = (w, h);
+        }
+        if rate != 0 && settings.fps == 0 {
+            settings.fps = rate;
+        }
+        settings.hdr = false;
+        settings.sdr_10bit = false;
+        settings.prefer_yuv444 = false;
+        settings.native_decoders = false;
+        settings.vrr = false;
+        settings.frame_generation = FrameGeneration::Off;
+        settings.frame_warp = false;
+        settings.motion_cover = false;
+        settings.upscaling = crate::config::Upscaling::Bilinear;
+        self.vrr = false;
+        self.packed_modes = 0;
+        self.resume_quality = None;
+        Some(self)
+    }
+
+    pub(super) fn role(&self) -> AppRole {
+        if self.audio_only.is_some() {
+            AppRole::InputOnly
+        } else {
+            self.app.role(self.small_stream_input_only)
+        }
+    }
+
+    pub fn mic_only(&self) -> bool {
+        self.audio_only == Some(AudioOnly::Microphone)
+    }
+
+    pub fn speakers_only(&self) -> bool {
+        self.audio_only == Some(AudioOnly::Speakers)
+    }
+
     /// A reconnect may be the first time this stream loses PyroWave.
     pub fn pyrowave_notice<'a>(&mut self, fallback: Option<&'a str>) -> Option<&'a str> {
         let text = fallback?;
@@ -159,6 +227,15 @@ impl LaunchPlan {
         }
         self.pyrowave_fallback_shown = true;
         Some(text)
+    }
+
+    /// Resolve only the game now identified by the PC. A Resume may learn it on the connecting
+    /// thread, and a controller plugged in later still needs this game's remaps.
+    pub fn controller_layers(&self) -> crate::controller_layers::MappingLayers {
+        if !self.settings.controllers {
+            return Default::default();
+        }
+        self.record.stream_layers(&self.app, Some(&self.info))
     }
 
     /// The HTTP port the PC names itself, which its stream's ports are counted from: a router may
@@ -325,6 +402,8 @@ pub enum Exit {
     Terminated(i32),
     /// The host ended it or the connection failed; Some carries the message.
     Ended(Option<String>),
+    /// A confirmed local playback failure, after the decoder's in-place retries.
+    DecoderFailed(String),
     /// A lost network came back where the connection cannot carry on: reconnect at once.
     NetworkReturned,
     /// The render device was lost mid-stream; Windows recovers it and reconnects.

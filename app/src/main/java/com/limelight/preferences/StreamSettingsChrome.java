@@ -155,7 +155,9 @@ final class StreamSettingsChrome {
         boolean topLevel = activity.fromShell && activity.returnSearchQuery == null && (activity.twoPane ? activity.searchQuery.isEmpty() : root);
         View back = activity.findViewById(R.id.settings_back);
         back.setVisibility(topLevel ? View.GONE : View.VISIBLE);
-        back.setContentDescription(activity.getString(activity.returnSearchQuery != null ? R.string.settings_back_to_search
+        // Back from a setting that Customized settings led to returns there, with no search to name.
+        back.setContentDescription(activity.getString(activity.returnSearchQuery != null
+                ? activity.returnSearchQuery.isEmpty() ? R.string.settings_back_to_overview : R.string.settings_back_to_search
                 : root || (activity.twoPane && !searching) ? R.string.settings_navigate_up : R.string.settings_back_to_overview));
         activity.findViewById(R.id.settings_scope).setVisibility(root || searching ? View.GONE : View.VISIBLE);
         linkLists();
@@ -304,6 +306,9 @@ final class StreamSettingsChrome {
                 .remove(FoldedChoice.MOMENTUM.switchKey)
                 .remove(FoldedChoice.RETIRED_ACCELERATION_V1)
                 .remove(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING)
+                .remove(TipSettings.AUTO_FPS)
+                .remove(TipSettings.AUTO_PACING)
+                .remove(TipSettings.AUTO_HDR)
                 .remove(PreferenceConfiguration.BITRATE_PREF_OLD_STRING)
                 .remove(PreferenceConfiguration.PREFS_VERSION_PREF_STRING)
                 .remove(SimpleProfile.VRR_OPT_IN)
@@ -369,7 +374,7 @@ final class StreamSettingsChrome {
             if (preference instanceof PresetPreference) continue;
             if (preference instanceof PreferenceCategory) {
                 preference.setLayoutResource(headingLayout(preference.getTitle(), false));
-            } else if (preference instanceof SeekBarPreference) {
+            } else if (preference instanceof SeekBarPreference && !(preference instanceof BitrateSeekBarPreference)) {
                 preference.setLayoutResource(R.layout.settings_preference_slider);
             } else if (preference instanceof FoldPreference) {
                 preference.setLayoutResource(R.layout.settings_host_fold);

@@ -14,11 +14,13 @@ use super::store::{HOTKEYS_FILE, PAD_SHORTCUTS_FILE, each_profiles_settings};
 /// the settings page with several keys are all here (a test in `settings.rs` holds them to it).
 pub const SETTINGS_TOGETHER: &[&[&str]] = &[
     &["width", "height", "native_scale"],
+    &["bitrate_kbps", "lower_bitrate"],
     &["vrr", "vrr_tear_free"],
     &["host_display", "virtual_display"],
     &["controllers", "multi_controller"],
     &["disable_rumble", "rumble_feel"],
     &["back_opens_menu", "back_as_guide"],
+    &["native_touchpad", "exclusive_trackpad"],
     &["capture_system_keys", "system_keys_fullscreen_only"],
     &["overlay", "overlay_mode"],
     &["client_roaming", "roaming_metered"],
@@ -72,6 +74,8 @@ pub(super) static HOSTS: Kind = Kind {
             named: &[
                 ("settings", SETTINGS_RULE),
                 ("app_settings", Rule::Each(&SETTINGS_RULE)),
+                // As in controllers.json, a scope's remap of a controller is one choice.
+                ("controller_maps", Rule::Emptied(&Rule::Each(&SCOPE_MAPS))),
                 ("quit_on_leave", NAMES),
                 ("notices", NAMES),
                 ("server_certificate", Rule::Given),
@@ -254,6 +258,9 @@ pub(super) static OSC_PORTRAIT: Kind = Kind {
     stored: None,
     check: None,
 };
+
+/// A PC's or game's controller remaps, which are written only while there are any.
+const SCOPE_MAPS: Rule = Rule::Emptied(&FIELDS);
 
 /// Every field a choice of its own.
 const FIELDS: Rule = Rule::Fields {

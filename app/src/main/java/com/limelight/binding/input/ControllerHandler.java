@@ -30,6 +30,7 @@ import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.input.ControllerPacket;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarInputJni;
+import com.limelight.preferences.ControllerMapLayers;
 import com.limelight.preferences.EmulatedControllerPolicy;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.ui.GameGestures;
@@ -142,6 +143,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
     final NvConnection conn;
     final Activity activityContext;
+    volatile ControllerMapLayers.Scope mapScope;
     final double stickDeadzone;
     final float stickOuterDeadzone;
     final float triggerDeadzone;
@@ -230,7 +232,15 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     final ControllerPadShortcuts padShortcuts = new ControllerPadShortcuts(this);
     final JoyConControllerSupport joyCon = new JoyConControllerSupport(inputDeviceContexts::getInt);
 
+    /** With the main button mapping alone. */
     public ControllerHandler(Activity activityContext, NvConnection conn, GameGestures gestures, PreferenceConfiguration prefConfig) {
+        this(activityContext, conn, gestures, prefConfig, null);
+    }
+
+    /** {@code mapScope} is the PC and game whose own remaps go over the main mapping. */
+    public ControllerHandler(Activity activityContext, NvConnection conn, GameGestures gestures, PreferenceConfiguration prefConfig,
+                             ControllerMapLayers.Scope mapScope) {
+        this.mapScope = mapScope;
         this.activityContext = activityContext;
         this.conn = conn;
         this.gestures = gestures;
@@ -430,6 +440,12 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     /** Clears active and focus-cached rumble across all slots (e.g. when Quick Suspend pauses the game). */
     public void stopAllRumble() { hostOutputs.stopAllRumble(); }
 
+    /** A hidden stream keeps its pad connections and control messages but discards the game's sound and effects. */
+    public void holdGameOutput(boolean held) {
+        hostOutputs.hold(held);
+        usb.holdGameOutput(held);
+    }
+
     /** The PC's outputs for a controller, on the thread that receives them: {@link #hostOutputs} runs them. */
     public void hostRumble(short controllerNumber, short lowFreqMotor, short highFreqMotor) { hostOutputs.rumble(controllerNumber, lowFreqMotor, highFreqMotor); }
     public void hostRumbleTriggers(short controllerNumber, short leftTrigger, short rightTrigger) { hostOutputs.rumbleTriggers(controllerNumber, leftTrigger, rightTrigger); }
@@ -437,7 +453,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     public void hostAdaptiveTriggers(short controllerNumber, byte eventFlags, byte typeLeft, byte typeRight, byte[] left, byte[] right) {
         hostOutputs.adaptiveTriggers(controllerNumber, eventFlags, typeLeft, typeRight, left, right);
     }
-    public void hostSteamHaptic(short controllerNumber, byte[] report) { hostOutputs.post(() -> handleSteamHaptic(controllerNumber, report)); }
+    public void hostSteamHaptic(short controllerNumber, byte[] report) { hostOutputs.haptic(() -> handleSteamHaptic(controllerNumber, report)); }
 
     public void submitAudioHapticsRumble(short low, short high) {
         rumble.submitAudioHapticsRumble(low, high, SystemClock.uptimeMillis());
@@ -461,6 +477,14 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
     public void setHardwareWaveformActive(short controllerNumber, boolean active) {
         rumble.setHardwareWaveformActive(controllerNumber, active, SystemClock.uptimeMillis());
+    }
+
+    /** The stream leads to another PC or game: its remaps apply, also to the controllers that are here already. */
+    public synchronized void setMapScope(ControllerMapLayers.Scope scope) {
+        if (scope == null ? mapScope == null : scope.sameAs(mapScope)) return;
+        mapScope = scope;
+        for (InputDeviceContext context : inputDeviceContexts.values()) classifier.loadMaps(context);
+        for (UsbDeviceContext context : usbDeviceContexts.values()) classifier.loadMaps(context);
     }
 
     /** Whether rumble is enabled by the session's vibration preference. */

@@ -6,6 +6,7 @@ mod chrome;
 mod color_lut;
 pub mod control_center;
 pub mod control_center_cards;
+mod controller_remaps;
 mod controller_studio;
 mod covers;
 #[cfg(any(feature = "demo-library", test))]
@@ -25,6 +26,7 @@ mod frame;
 pub mod frame_generation;
 mod from_moonlight;
 mod game;
+mod game_clips;
 pub mod glass;
 mod hdr_calibration;
 mod help;
@@ -85,6 +87,8 @@ pub use cards::focus_has_options;
 use cards::*;
 pub(crate) use chrome::BACK_SIZE;
 use covers::*;
+#[cfg(any(target_os = "ios", test))]
+pub use dialogs::MenuOutcome;
 use dialogs::*;
 pub(crate) use frame::foot as page_foot;
 pub use from_moonlight::FromMoonlight;
@@ -95,7 +99,7 @@ pub use launch_scene::{Failure, settings_line};
 use library::*;
 pub use library::{
     asked_start, at_sentence_start, join_target, playing_elsewhere, policy_role, quit_question,
-    running_name,
+    replacement_text, running_name,
 };
 use nightjar_policy::http::PcPower;
 pub use settings::{DISPLAY_CHOICES, overlay_size_list, pick_display_choice};
@@ -116,9 +120,9 @@ pub mod tv_stream {
 pub(crate) use icons::Icon;
 use navigation::page_area;
 pub use types::{
-    AssistClick, AssistView, Command, ConnectingView, Dialog, GUIDES, HubConflictChoice,
-    McpBridgeStatus, Screen, UpdateCheckStatus, View, WakeAvailability, WakeRelayView, WakingView,
-    assist_refusal,
+    AssistClick, AssistView, Command, ConnectingView, ControllerScope, Dialog, GUIDES,
+    HubConflictChoice, McpBridgeStatus, Screen, UpdateCheckStatus, View, WakeAvailability,
+    WakeRelayView, WakingView, assist_refusal,
 };
 
 pub struct Launcher {
@@ -166,7 +170,7 @@ pub struct Launcher {
     /// does (`settings::tv`).
     pub tv: bool,
     /// The size Interface scale's Auto stands for, in percent, where the app knows it better than
-    /// the screen's size tells: the webOS app's TV size. None: `viewport_scale::auto_percent`.
+    /// the screen's size tells: webOS on a TV or Dynamic Type on iOS. None: `viewport_scale::auto_percent`.
     pub auto_zoom: Option<u32>,
     /// Drawn on iOS / iPadOS: Settings hides desktop-only rows and exposes mobile touch,
     /// orientation, on-screen controls, and haptics settings (`settings::ios`).
@@ -174,6 +178,20 @@ pub struct Launcher {
     pub controller_mapping: crate::gamepad_types::Mapping,
     /// While it runs, controllers only show in the Controller Studio (`Self::controllers_captured`).
     controller_test: controller_studio::ControllerTest,
+    /// Whose remaps the controller page edits: the main ones (`controller_mapping`), or the PC's or
+    /// game's in `edit_maps`.
+    pub controller_scope: ControllerScope,
+    /// The controller remaps of the PC or game whose settings are open, saved with them.
+    pub edit_maps: crate::controller_layers::ScopeMaps,
+    /// Those of the PC under the game's.
+    pub inherited_maps: crate::controller_layers::ScopeMaps,
+    /// The buttons each controller (by its index) held when the controller page was last drawn, to tell
+    /// a new press.
+    controller_held: std::collections::BTreeMap<u8, u32>,
+    /// The button pressed on a controller the page is yet to show, and that controller's key.
+    controller_find: Option<(String, usize)>,
+    /// Two presses on the controller picture, scoped to this page and model.
+    controller_editor: controller_remaps::Editor,
     /// The device in the hand: what the button hints name.
     pub input_source: crate::input_source::InputSource,
     /// A controller's button went down since the last frame, whatever it does here.
@@ -214,7 +232,7 @@ pub struct Launcher {
     queued: std::collections::VecDeque<Dialog>,
     /// What Add a PC held when "Paste link" closed it, for when the clipboard has no link.
     typed_address: String,
-    settings_return: Screen,
+    settings_return: navigation::SettingsReturn,
     /// Where Back goes: the screens left by moving forward, with the item that had focus.
     trail: Vec<(Screen, Option<String>)>,
     /// The item with focus on the current screen, by its key.
@@ -286,7 +304,7 @@ pub struct Launcher {
     #[cfg(any(test, feature = "demo-library"))]
     demo_video: Option<egui::TextureHandle>,
     /// The focus went up into the chrome: Home goes back to its start beneath it.
-    page_to_top: bool,
+    page_to_top: ToTop,
     /// Back was used on the page header this frame.
     back_pressed: bool,
     /// The PC whose empty list is being read again: its page holds still until the answer.
@@ -357,6 +375,7 @@ pub struct Launcher {
     pub folders: crate::folders_page::SharedFolders,
     /// The details page's Stream DVR clips browser (list, save to device, delete).
     pub dvr_clips: pcs::DvrClips,
+    returned_clips: Option<game_clips::Returned>,
     /// The details page's list of Nucleus Co-op sessions.
     pub coop: crate::coop_page::CoopSessions,
     /// The Files page and its transfers.
@@ -474,6 +493,12 @@ impl Launcher {
             ios: cfg!(target_os = "ios"),
             controller_mapping: crate::gamepad_types::Mapping::default(),
             controller_test: Default::default(),
+            controller_scope: ControllerScope::Main,
+            edit_maps: Default::default(),
+            inherited_maps: Default::default(),
+            controller_held: Default::default(),
+            controller_find: None,
+            controller_editor: Default::default(),
             input_source: crate::input_source::InputSource::None,
             pad_pressed: false,
             shortcuts,
@@ -497,7 +522,10 @@ impl Launcher {
             sleep_asks: 0,
             queued: Default::default(),
             typed_address: String::new(),
-            settings_return: Screen::Hosts,
+            settings_return: navigation::SettingsReturn {
+                screen: Screen::Hosts,
+                row: None,
+            },
             trail: Vec::new(),
             focused_key: None,
             menu_anchor: Anchor::Center,
@@ -543,7 +571,7 @@ impl Launcher {
             demo_menu: None,
             #[cfg(any(test, feature = "demo-library"))]
             demo_video: None,
-            page_to_top: false,
+            page_to_top: ToTop::No,
             back_pressed: false,
             refreshing_empty: None,
             from_moonlight: None,
@@ -575,6 +603,7 @@ impl Launcher {
             remote: Default::default(),
             folders: Default::default(),
             dvr_clips: Default::default(),
+            returned_clips: None,
             coop: Default::default(),
             files: Default::default(),
             latency_bench: Default::default(),
@@ -596,6 +625,60 @@ impl Launcher {
             assist: AssistView::default(),
             pad_rumble_support: std::collections::BTreeMap::new(),
             update_status: UpdateCheckStatus::Idle,
+        }
+    }
+
+    fn keep_tv_focus(&mut self, ctx: &egui::Context, focus_before: Option<Id>) {
+        // Its keys act on the measurement itself, with nothing focused (as in `controller_key`).
+        if self.screen == Screen::HdrCalibration {
+            return;
+        }
+        let last_id = Id::unique("tv-last-focus");
+        match focus_before {
+            // A page's or the chrome's item, not a list's option or a menu's row: those are
+            // gone once it closes, and focus goes back to what opened it.
+            Some(id)
+                if ctx
+                    .read_response(id)
+                    .is_some_and(|r| r.layer_id.order <= egui::Order::Middle) =>
+            {
+                ctx.data_mut(|d| d.insert_temp(last_id, id));
+            }
+            Some(_) => {}
+            None => {
+                let pressed = ctx.input(|i| {
+                    i.events.iter().any(|e| {
+                        matches!(
+                            e,
+                            egui::Event::Key {
+                                key: Key::ArrowUp
+                                    | Key::ArrowDown
+                                    | Key::ArrowLeft
+                                    | Key::ArrowRight
+                                    | Key::Enter,
+                                pressed: true,
+                                ..
+                            }
+                        )
+                    })
+                });
+                let last = ctx
+                    .data(|d| d.get_temp::<Id>(last_id))
+                    .filter(|id| ctx.read_response(*id).is_some());
+                if !egui::Popup::is_any_open(ctx) && (pressed || last.is_some()) {
+                    // Back at once on what opened the list or menu that closed; a press
+                    // with that gone puts it on the page's or dialog's first item.
+                    match last {
+                        Some(id) => ctx.memory_mut(|m| {
+                            m.request_focus(id);
+                            m.move_focus(egui::FocusDirection::None);
+                        }),
+                        None if matches!(self.dialog, Dialog::None) => self.focus_screen = true,
+                        None => self.focus_dialog = true,
+                    }
+                    ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+                }
+            }
         }
     }
 
@@ -622,53 +705,7 @@ impl Launcher {
         // that gone, a press puts it on the page's or dialog's first item, and does only that (a
         // controller's first press does the same, `controller_key`).
         if cfg!(target_os = "tvos") {
-            let last_id = Id::unique("tv-last-focus");
-            match focus_before {
-                // A page's or the chrome's item, not a list's option or a menu's row: those are
-                // gone once it closes, and focus goes back to what opened it.
-                Some(id)
-                    if ctx
-                        .read_response(id)
-                        .is_some_and(|r| r.layer_id.order <= egui::Order::Middle) =>
-                {
-                    ctx.data_mut(|d| d.insert_temp(last_id, id));
-                }
-                Some(_) => {}
-                None => {
-                    let pressed = ctx.input(|i| {
-                        i.events.iter().any(|e| {
-                            matches!(
-                                e,
-                                egui::Event::Key {
-                                    key: Key::ArrowUp
-                                        | Key::ArrowDown
-                                        | Key::ArrowLeft
-                                        | Key::ArrowRight
-                                        | Key::Enter,
-                                    pressed: true,
-                                    ..
-                                }
-                            )
-                        })
-                    });
-                    let last = ctx
-                        .data(|d| d.get_temp::<Id>(last_id))
-                        .filter(|id| ctx.read_response(*id).is_some());
-                    if !egui::Popup::is_any_open(&ctx) && (pressed || last.is_some()) {
-                        // Back at once on what opened the list or menu that closed; a press
-                        // with that gone puts it on the page's or dialog's first item.
-                        match last {
-                            Some(id) => ctx.memory_mut(|m| {
-                                m.request_focus(id);
-                                m.move_focus(egui::FocusDirection::None);
-                            }),
-                            None if matches!(self.dialog, Dialog::None) => self.focus_screen = true,
-                            None => self.focus_dialog = true,
-                        }
-                        ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
-                    }
-                }
-            }
+            self.keep_tv_focus(&ctx, focus_before);
         }
         if self.screen == Screen::HdrCalibration {
             self.hdr_calibration_overlay(&ctx, &mut commands);
@@ -691,9 +728,7 @@ impl Launcher {
             });
         self.remote.poll(page);
         self.folders.poll(page);
-        if let Some(toast) = self.dvr_clips.poll(page) {
-            self.toast(toast);
-        }
+        self.poll_game_clips(&ctx, &view, page, &mut commands);
         // A co-op join that went through streams its slot: the session's entry, launched as any.
         if let Some((host, app)) = self.coop.poll(page) {
             commands.push(Command::Launch {
@@ -800,6 +835,7 @@ impl Launcher {
         }
         self.sync_destination(ui, &view, &mut commands);
         frame::keep_hints(&ctx, self.wants_hints());
+        frame::let_bar_slide(&ctx, self.lets_bar_slide());
         ui.painter().rect_filled(full, 0.0, frame::canvas(&ctx));
         let (left, right) = frame::margins(&ctx);
         let content = Rect::from_min_max(
@@ -830,7 +866,7 @@ impl Launcher {
         self.top_bar(ui, &view, logo, blocked, &mut commands);
         self.settle_play(&ctx, &view, &sources, &mut commands);
         // Every page scrolls whole beneath the bar, so whatever is revealed rests below it.
-        self.scroll_inset = frame::bar_end(&ctx) + space::S;
+        self.scroll_inset = frame::room_top(&ctx) + space::S;
         let drawn_screen = self.screen;
         if drawn_screen != Screen::Home
             && let Some(tip) = &mut self.tip
@@ -1097,13 +1133,17 @@ impl Launcher {
         }
     }
 
+    /// Whether the bar scrolls away with the page: a TV's games have the whole screen once the focus is down
+    /// among them. Going back up brings the bar again.
+    fn lets_bar_slide(&self) -> bool {
+        self.tv
+            && self.work_host.is_none()
+            && matches!(self.screen, Screen::Home | Screen::AllGames)
+    }
+
     /// Focus that went up into the chrome brings the page back to its top.
     fn chrome_to_top(&mut self) -> ToTop {
-        if std::mem::take(&mut self.page_to_top) {
-            ToTop::Glide
-        } else {
-            ToTop::No
-        }
+        std::mem::replace(&mut self.page_to_top, ToTop::No)
     }
 }
 

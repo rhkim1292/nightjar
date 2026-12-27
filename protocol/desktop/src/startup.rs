@@ -321,21 +321,8 @@ pub(crate) fn panel_pixels(id: SDL_DisplayID) -> Option<(u32, u32)> {
     {
         return pixels;
     }
-    let mut bounds = SDL_Rect {
-        x: 0,
-        y: 0,
-        w: 0,
-        h: 0,
-    };
-    // SAFETY: a display query with a valid out-pointer.
-    if !unsafe { SDL_GetDisplayBounds(id, &mut bounds) } {
-        // Not kept: the next call asks again.
-        return None;
-    }
-    let (x, y) = (
-        f64::from(bounds.x) + f64::from(bounds.w) / 2.0,
-        f64::from(bounds.y) + f64::from(bounds.h) / 2.0,
-    );
+    // None is not kept: the next call asks again.
+    let (x, y) = sdl::display_middle(id)?;
     let pixels = mac_display::native_pixels(&mac_display::modes_at(x, y));
     *panel = Some((id, pixels));
     pixels
@@ -370,6 +357,13 @@ pub(crate) fn another_display(kind: SDL_EventType) -> bool {
         kind,
         SDL_EVENT_WINDOW_DISPLAY_CHANGED | SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED
     )
+}
+
+/// Whether the window's display may now have other colors: another display, another mode, or
+/// another color profile chosen for the same one.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn other_display_colors(kind: SDL_EventType) -> bool {
+    another_display(kind) || kind == SDL_EVENT_WINDOW_ICCPROF_CHANGED
 }
 
 /// The display from SDL's current mode (width, height, pixel density, refresh rate), if it gave
@@ -759,6 +753,15 @@ pub(crate) fn register_hooks() {
         },
         local_day,
         copy_text: sdl::copy_text,
+        #[cfg(target_os = "ios")]
+        game_sheet: |id, title, labels, cancel| {
+            use crate::ios_bridge::launcher::{Menu, game_sheet};
+            Some(match game_sheet(id, title, labels, cancel)? {
+                Menu::Open => crate::ui::MenuOutcome::Open,
+                Menu::Dismissed => crate::ui::MenuOutcome::Dismissed,
+                Menu::Chosen(n) => crate::ui::MenuOutcome::Chosen(n),
+            })
+        },
         reduces_motion: font_loader::os_reduces_motion,
         conn_test_start: conn_test::start,
         pin_store: Some(pin_clock::open_store),
@@ -948,6 +951,10 @@ pub(crate) fn init_sdl() -> Result<(), String> {
     // context on X11 as well (Wayland's always is), as moonlight-qt forces it.
     #[cfg(target_os = "linux")]
     sdl::set_hint(SDL_HINT_VIDEO_FORCE_EGL, c"1");
+    // Cocoa otherwise marks a built-in trackpad's fingers as synthetic mouse touches,
+    // which SDL drops. Indirect touches still leave the launcher's ordinary mouse alone.
+    #[cfg(target_os = "macos")]
+    sdl::set_hint(SDL_HINT_TRACKPAD_IS_TOUCH_ONLY, c"1");
     #[cfg(any(target_os = "ios", target_os = "tvos"))]
     {
         sdl::set_hint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, c"2");

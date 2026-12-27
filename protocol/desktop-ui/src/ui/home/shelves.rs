@@ -10,6 +10,8 @@ pub(super) const HEAD_H: f32 = t::SIZE_TOUCH_MIN;
 const HEAD_RISE: f32 = 12.0;
 /// How far a heading's press reaches past its words at the start and the end.
 const HEAD_PAD: f32 = 10.0;
+/// Between the focus ring of a heading or its button and the covers right under them.
+const RING_AIR: f32 = 5.0;
 
 /// What a shelf's heading says and opens.
 pub(super) struct Heading<'a> {
@@ -214,9 +216,14 @@ impl Launcher {
         );
         shapes.extend(icons::shapes(Icon::Right, chevron, quiet));
         ui.painter().extend(shapes);
+        let inset = if self.tv {
+            glass::focus_reach(ui.ctx()) + RING_AIR
+        } else {
+            4.0
+        };
         focus_ring(
             ui,
-            press.shrink2(vec2(0.0, 4.0)),
+            press.shrink2(vec2(0.0, inset)),
             &response,
             radius::CONTROL,
         );
@@ -231,7 +238,9 @@ impl Launcher {
                 Vec2::splat(HEAD_H),
             );
             let said = tr("View");
-            let view = quiet_icon(ui, rect, Id::unique("home-view"), Icon::Sliders, said, true);
+            let id = Id::unique("home-view");
+            let inset = if self.tv { inset } else { 0.0 };
+            let view = quiet_icon_inset(ui, rect, inset, id, Icon::Sliders, said, true);
             self.focus_item(&view, "home-view", false);
             if view.clicked() {
                 self.open_menu(Dialog::HomeView, Anchor::Below(rect), "home-view".into());
@@ -242,8 +251,37 @@ impl Launcher {
     /// Brings a shelf into view whole, with its heading, when the focus came to something on it.
     pub(super) fn follow_shelf(&self, ui: &mut Ui, before: Option<&str>, shelf: Rect) {
         if self.focused_key.as_deref() != before {
+            if self.tv {
+                centre(ui, shelf);
+                return;
+            }
             let inset = self.scroll_inset;
             ui.scroll_to_rect(shelf.with_min_y(shelf.top() - inset), None);
         }
     }
+
+    /// [`Self::follow_shelf`] for a line of a grid or a list on a TV: `ui` holds the line. The first takes the
+    /// heading over it along, which starts at `head`.
+    pub(in crate::ui) fn centre_line(&self, ui: &Ui, before: Option<&str>, head: Option<f32>) {
+        if self.tv && self.focused_key.as_deref() != before {
+            let row = ui.min_rect();
+            centre(ui, row.with_min_y(head.unwrap_or(row.top())));
+        }
+    }
+
+    /// [`Self::centre_line`] for a page of one grid. What stands over its first line (`leads`) can be taller
+    /// than the room, so there the page keeps its top, or goes down only until the line shows whole.
+    pub(in crate::ui) fn centre_page_line(&self, ui: &Ui, before: Option<&str>, leads: bool) {
+        if !leads {
+            self.centre_line(ui, before, None);
+        } else if self.tv && self.focused_key.as_deref() != before {
+            ui.scroll_to_rect(ui.min_rect(), Some(Align::BOTTOM));
+        }
+    }
+}
+
+/// Brings `row` to the middle of the room the page scrolls in. The page's own ends stop it at the first and last row.
+fn centre(ui: &Ui, row: Rect) {
+    let under = frame::room_top(ui.ctx());
+    ui.scroll_to_rect(row.with_min_y(row.top() - under), Some(Align::Center));
 }

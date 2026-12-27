@@ -11,6 +11,10 @@
 #if TARGET_OS_IPHONE
 
 #import <AVFoundation/AVFoundation.h>
+#if TARGET_OS_TV
+#import <AVKit/AVKit.h>
+#import <CoreMedia/CoreMedia.h>
+#endif
 #import <CoreHaptics/CoreHaptics.h>
 #if !TARGET_OS_TV
 #import <CoreMotion/CoreMotion.h>
@@ -98,7 +102,7 @@ static UIScreen *nj_ios_screen_for_window(void *ui_window) {
     return nil;
 }
 
-static UIWindow *nj_ios_active_window(void *ui_window) {
+UIWindow *nj_ios_active_window(void *ui_window) {
     if (ui_window) {
         return (__bridge UIWindow *)ui_window;
     }
@@ -604,6 +608,56 @@ void nj_ios_request_orientation(void *ui_window, int32_t mode) {
     (void)mode;
 }
 #endif // !TARGET_OS_TV
+
+// ---------------------------------------------------------------------------
+// Apple TV: the HDR display mode
+// ---------------------------------------------------------------------------
+
+#if TARGET_OS_TV
+void nj_tv_display(void *ui_window, bool *eligible, bool *matching, float *headroom) {
+    UIWindow *window = (__bridge UIWindow *)ui_window;
+    *eligible = AVPlayer.eligibleForHDRPlayback;
+    *matching = window.avDisplayManager.isDisplayCriteriaMatchingEnabled;
+    *headroom = (float)window.screen.currentEDRHeadroom;
+}
+
+// Asks for HDR10 at the rate the screen runs now, or gives the mode back. tvOS honors it only as
+// its Match Content settings allow.
+bool nj_tv_set_hdr(void *ui_window, bool hdr) {
+    UIWindow *window = (__bridge UIWindow *)ui_window;
+    if (!window) {
+        return false;
+    }
+    if (!hdr) {
+        window.avDisplayManager.preferredDisplayCriteria = nil;
+        return true;
+    }
+    NSDictionary *colour = @{
+        (__bridge id)kCMFormatDescriptionExtension_ColorPrimaries :
+            (__bridge id)kCMFormatDescriptionColorPrimaries_ITU_R_2020,
+        (__bridge id)kCMFormatDescriptionExtension_TransferFunction :
+            (__bridge id)kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ,
+        (__bridge id)kCMFormatDescriptionExtension_YCbCrMatrix :
+            (__bridge id)kCMFormatDescriptionYCbCrMatrix_ITU_R_2020,
+    };
+    CMVideoFormatDescriptionRef format = NULL;
+    OSStatus status = CMVideoFormatDescriptionCreate(kCFAllocatorDefault, kCMVideoCodecType_HEVC, 3840, 2160,
+                                                     (__bridge CFDictionaryRef)colour, &format);
+    if (status != noErr) {
+        fprintf(stderr, "nightjar: Apple TV HDR: no format description (%d)\n", (int)status);
+        return false;
+    }
+    AVDisplayCriteria *criteria =
+        [[AVDisplayCriteria alloc] initWithRefreshRate:(float)window.screen.maximumFramesPerSecond
+                                     formatDescription:format];
+    CFRelease(format);
+    if (!criteria) {
+        return false;
+    }
+    window.avDisplayManager.preferredDisplayCriteria = criteria;
+    return true;
+}
+#endif // TARGET_OS_TV
 
 // ---------------------------------------------------------------------------
 // AVAudioSession, Mic Permission, Interruption & Route Change Tracking
@@ -1453,16 +1507,8 @@ float nj_ios_keyboard_height(void) {
 #endif // !TARGET_OS_TV
 
 #if !TARGET_OS_TV
-bool nj_ios_share_file(void *ui_window, const char *path) {
-    (void)ui_window;
-    if (!path || path[0] == '\0') {
-        return false;
-    }
-    NSString *nsPath = [NSString stringWithUTF8String:path];
-    if (!nsPath) {
-        return false;
-    }
-    NSURL *url = [NSURL fileURLWithPath:nsPath];
+static bool nj_ios_share_item(id item) {
+    if (!item) return false;
     dispatch_async(dispatch_get_main_queue(), ^{
         @autoreleasepool {
             // Re-query the active UIWindow on the main thread rather than capturing raw void* across async.
@@ -1475,7 +1521,7 @@ bool nj_ios_share_file(void *ui_window, const char *path) {
                 return;
             }
             UIActivityViewController *activity =
-                [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+                [[UIActivityViewController alloc] initWithActivityItems:@[item] applicationActivities:nil];
             if (activity.popoverPresentationController) {
                 activity.popoverPresentationController.sourceView = vc.view;
                 activity.popoverPresentationController.sourceRect =
@@ -1485,6 +1531,18 @@ bool nj_ios_share_file(void *ui_window, const char *path) {
         }
     });
     return true;
+}
+
+bool nj_ios_share_file(void *ui_window, const char *path) {
+    (void)ui_window;
+    NSString *file = path ? [NSString stringWithUTF8String:path] : nil;
+    return file.length && nj_ios_share_item([NSURL fileURLWithPath:file]);
+}
+
+bool nj_ios_share_link(const char *text) {
+    // A custom URL as plain text works with Copy, Notes and messaging extensions.
+    NSString *link = text ? [NSString stringWithUTF8String:text] : nil;
+    return link.length && nj_ios_share_item(link);
 }
 
 // ---------------------------------------------------------------------------
@@ -1865,7 +1923,9 @@ static _Atomic int32_t g_qr_problem = 0;
 
     UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
     [cancel setTitle:self.cancelTitle forState:UIControlStateNormal];
-    cancel.titleLabel.font = [UIFont boldSystemFontOfSize:17.0];
+    cancel.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    cancel.titleLabel.adjustsFontForContentSizeCategory = YES;
+    cancel.titleLabel.numberOfLines = 0;
     [cancel setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     cancel.backgroundColor = [UIColor colorWithWhite:0.1 alpha:0.75];
     cancel.layer.cornerRadius = 12.0;
@@ -1875,8 +1935,9 @@ static _Atomic int32_t g_qr_problem = 0;
     [NSLayoutConstraint activateConstraints:@[
         [cancel.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:16.0],
         [cancel.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16.0],
+        [cancel.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:16.0],
         [cancel.widthAnchor constraintGreaterThanOrEqualToConstant:88.0],
-        [cancel.heightAnchor constraintEqualToConstant:44.0],
+        [cancel.heightAnchor constraintGreaterThanOrEqualToConstant:44.0],
     ]];
 
 #if !TARGET_OS_SIMULATOR

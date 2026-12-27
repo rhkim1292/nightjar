@@ -29,6 +29,7 @@ pub(super) fn draw_controller_section(
     s: &mut Settings,
     rows: &mut Rows<'_>,
     layered: bool,
+    layers: &crate::controller_layers::MappingLayers,
     links: &mut Vec<(&'static str, Response)>,
     style: crate::glyphs::Style,
     commands: &mut Vec<Command>,
@@ -38,7 +39,7 @@ pub(super) fn draw_controller_section(
 ) {
     let tv = rows.tv;
     rows.section(ui, en("Controller"));
-    if open == en("Controller") && !rows.searching() {
+    if open == en("Controller") && !rows.listing() {
         if let Some(pad_key) = crate::ui::controller_studio::show(
             ui,
             s,
@@ -47,6 +48,7 @@ pub(super) fn draw_controller_section(
             test,
             pad_rumble_support,
             layered,
+            layers,
             &studio_labels(),
         ) {
             commands.push(Command::TestControllerRumble { pad_key });
@@ -63,29 +65,58 @@ pub(super) fn draw_controller_section(
         |ui, s| {
             let current = Controllers::from_saved(s.controllers, s.multi_controller);
             let mut choice = current;
-            let response = Combo::from_id_salt("controllers")
-                .selected_text(tr(controllers_name(current)))
-                .show_ui(ui, |ui| {
-                    for each in Controllers::ALL {
-                        ui.selectable_value(&mut choice, each, tr(controllers_name(each)));
-                    }
-                })
-                .response;
+            let response = widgets::choice(ui, "controllers", &mut choice, Controllers::ALL, |v| {
+                tr(controllers_name(v))
+            });
             if choice != current {
                 (s.controllers, s.multi_controller) = choice.to_saved(s.multi_controller);
             }
             response
         },
     );
-    if !layered {
+    // A profile has no remaps of its own.
+    if !matches!(screen, Screen::ProfileSettings(_)) {
+        use crate::controller_layers::remaps;
+        let game = matches!(screen, Screen::AppSettings(_));
         rows.action("controller_buttons");
+        // Only the scope being edited counts toward Customized.
+        rows.held = match screen {
+            Screen::AppSettings(_) => remaps(&layers.game),
+            Screen::HostSettings(_) => remaps(&layers.pc),
+            _ => pads.mappings.values().any(|map| {
+                *map != crate::gamepad_types::Mapping {
+                    name: map.name.clone(),
+                    ..Default::default()
+                }
+            }),
+        };
+        if layered {
+            let source = if remaps(&layers.game) {
+                tr("For this game")
+            } else if remaps(&layers.pc) && game {
+                tr("Set for this PC")
+            } else if remaps(&layers.pc) {
+                tr("For this PC")
+            } else {
+                tr("From main settings")
+            };
+            rows.note(source.to_owned(), *ON_SURFACE_VARIANT);
+        }
         setting_row(
             ui,
             s,
             rows,
             &[],
             "Button remapping",
-            "Remap buttons and sticks or change the controller type reported to the PC when games show the wrong button icons.",
+            if layered {
+                en(
+                    "Remap the buttons, back paddles, sticks and triggers of a controller here only. The rest follows the main settings. Changes apply when the next stream starts.",
+                )
+            } else {
+                en(
+                    "Remap buttons and sticks or change the controller type reported to the PC when games show the wrong button icons.",
+                )
+            },
             |ui, _| {
                 let button = quiet_button(ui, "Button remapping");
                 if button.clicked() {
@@ -95,6 +126,8 @@ pub(super) fn draw_controller_section(
                 button
             },
         );
+    }
+    if !layered {
         rows.action("controller_test");
         setting_row(
             ui,
@@ -165,14 +198,13 @@ pub(super) fn draw_controller_section(
         |ui, s| {
             let current = vibration_choice(s);
             let mut choice = current;
-            let response = Combo::from_id_salt("vibration")
-                .selected_text(vibration_name(current))
-                .show_ui(ui, |ui| {
-                    for each in VIBRATION_CHOICES {
-                        ui.selectable_value(&mut choice, each, vibration_name(each));
-                    }
-                })
-                .response;
+            let response = widgets::choice(
+                ui,
+                "vibration",
+                &mut choice,
+                VIBRATION_CHOICES,
+                vibration_name,
+            );
             if choice != current {
                 set_vibration_choice(s, choice);
             }
@@ -233,14 +265,13 @@ pub(super) fn draw_controller_section(
         "Guide hold for Control Center",
         "How long to hold the Guide button to open the Control Center (short presses go to the PC). Set to Off if games use long Guide presses.",
         |ui, s| {
-            Combo::from_id_salt("guide-hold")
-                .selected_text(guide_hold_name(s.guide_hold_ms))
-                .show_ui(ui, |ui| {
-                    for ms in crate::config::GUIDE_HOLD_MS {
-                        ui.selectable_value(&mut s.guide_hold_ms, ms, guide_hold_name(ms));
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "guide-hold",
+                &mut s.guide_hold_ms,
+                crate::config::GUIDE_HOLD_MS,
+                guide_hold_name,
+            )
         },
     );
     setting_row(
@@ -253,14 +284,9 @@ pub(super) fn draw_controller_section(
         |ui, s| {
             let current = BackButton::from_saved(s.back_opens_menu, s.back_as_guide);
             let mut choice = current;
-            let response = Combo::from_id_salt("back-button")
-                .selected_text(tr(back_button_name(current)))
-                .show_ui(ui, |ui| {
-                    for each in BackButton::ALL {
-                        ui.selectable_value(&mut choice, each, tr(back_button_name(each)));
-                    }
-                })
-                .response;
+            let response = widgets::choice(ui, "back-button", &mut choice, BackButton::ALL, |v| {
+                tr(back_button_name(v))
+            });
             if choice != current {
                 (s.back_opens_menu, s.back_as_guide) = choice.to_saved();
             }
@@ -316,18 +342,17 @@ pub(super) fn draw_controller_section(
         "Choose which stick scrolls in controller mouse mode while the other moves the cursor.",
         |ui, s| {
             use crate::config::AnalogScrolling;
-            Combo::from_id_salt("analog-scrolling")
-                .selected_text(scrolling_name(s.analog_scrolling))
-                .show_ui(ui, |ui| {
-                    for stick in [
-                        AnalogScrolling::Off,
-                        AnalogScrolling::Left,
-                        AnalogScrolling::Right,
-                    ] {
-                        ui.selectable_value(&mut s.analog_scrolling, stick, scrolling_name(stick));
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "analog-scrolling",
+                &mut s.analog_scrolling,
+                [
+                    AnalogScrolling::Off,
+                    AnalogScrolling::Left,
+                    AnalogScrolling::Right,
+                ],
+                scrolling_name,
+            )
         },
     );
     setting_row(
@@ -368,7 +393,7 @@ pub(super) fn draw_controller_section(
         rows,
         &["gamepad_radial_wheel"],
         "Hold Start radial wheel",
-        "Hold Start to open an 8-sector quick wheel for Control Center, mouse mode, keyboard, stats, screenshot, clip, mic mute, and disconnect. Short-tapping Start still goes to the game, and leaving this off keeps Hold Start for controller mouse mode.",
+        "Hold Start for shortcuts to the stream menu, mouse mode, keyboard, stats, screenshot, clip, microphone and Leave. Tap Start to send it to the game. With the wheel off, holding Start still controls mouse mode.",
         |ui, s| toggle(ui, &mut s.gamepad_radial_wheel),
     );
     if !layered {
@@ -421,6 +446,8 @@ pub(super) fn draw_controller_section(
             s.stream_menu_buttons.get(&hotkey) != rows.defaults.stream_menu_buttons.get(&hotkey);
         rows.defer_reset();
         rows.custom_reset(en("Default"), differs);
+        // All four buttons share a setting, but each has its own focus and Reset.
+        rows.action(hotkey.cap());
         setting_row(
             ui,
             s,
@@ -519,18 +546,13 @@ pub(super) fn draw_controller_section(
             "Floating centers the stick where your thumb lands; Fixed keeps the stick anchored in place.",
             |ui, s| {
                 use nightjar_policy::onscreen_pad::OscStickMode as M;
-                Combo::from_id_salt("osc-stick-mode")
-                    .selected_text(tr(super::ios::osc_stick_mode_name(s.osc_stick_mode)))
-                    .show_ui(ui, |ui| {
-                        for mode in [M::Floating, M::Fixed] {
-                            ui.selectable_value(
-                                &mut s.osc_stick_mode,
-                                mode,
-                                tr(super::ios::osc_stick_mode_name(mode)),
-                            );
-                        }
-                    })
-                    .response
+                widgets::choice(
+                    ui,
+                    "osc-stick-mode",
+                    &mut s.osc_stick_mode,
+                    [M::Floating, M::Fixed],
+                    |v| tr(super::ios::osc_stick_mode_name(v)),
+                )
             },
         );
         setting_row(
@@ -741,6 +763,17 @@ pub(super) fn draw_controller_section(
         "Forward plugged-in USB devices (such as drawing tablets or security keys) to the PC from the Control Center. Requires PC support.",
         |ui, s| toggle(ui, &mut s.usb_forwarding),
     );
+    rows.when(s.usb_forwarding);
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["usb_auto_forwarding"],
+        "Automatic USB forwarding",
+        "Attach devices marked Automatic when the stream starts or you plug them in. Turn this off to keep them here and attach them by hand.",
+        |ui, s| toggle(ui, &mut s.usb_auto_forwarding),
+    );
+    rows.always();
 }
 
 fn resolve_combo_conflict(s: &mut Settings, rows: &mut Rows<'_>) {

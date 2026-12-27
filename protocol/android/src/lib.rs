@@ -15,6 +15,7 @@ pub mod collections;
 pub mod color_lut;
 pub mod connect;
 pub mod console;
+pub mod controller_maps;
 pub mod display_profile;
 pub mod doctor_v2;
 pub mod echo;
@@ -133,6 +134,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_startConnecti
     color_range: jint,
     host_features: jint,
     input_only: jboolean,
+    speakers_only: jboolean,
     enable_mic: jboolean,
     haptics_pcm: jboolean,
     pyrowave_link_mbps: jint,
@@ -219,6 +221,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_startConnecti
         location: extras::location(streaming_remotely),
         network_grace: Duration::from_millis(network_grace_ms.max(0) as u64),
         input_only,
+        speakers_only: speakers_only == JNI_TRUE,
         remote_monitor: remote_monitor == JNI_TRUE,
         unbatched_input: unbatched_input == JNI_TRUE,
         network_priority: network_priority == JNI_TRUE,

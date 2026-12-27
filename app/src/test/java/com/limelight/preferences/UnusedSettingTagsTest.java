@@ -85,10 +85,12 @@ public class UnusedSettingTagsTest {
 
     @Test
     public void thermalProtectionNamesTheTwoItActsThrough() {
-        assertEquals("Not used without Adaptive bitrate or Adaptive quality",
+        assertEquals("Not used without Bitrate › Adjust sooner or Adaptive quality",
                 reason(PreferenceConfiguration.THERMAL_PROTECTION_PREF_STRING));
-        // Lower it sooner acts on heat (both over 0x553C rate changes and over the busy-network controller);
-        // Never: keep my bitrate leaves Thermal protection unused without Automatic quality.
+        String help = RuntimeEnvironment.getApplication().getString(com.limelight.R.string.dialog_thermal_protection);
+        assertFalse(help, help.contains("Aggressive"));
+        assertTrue(help, help.contains("frame rate"));
+        // Adjust sooner acts on heat. A fixed bitrate leaves only Adaptive quality to respond.
         prefs.edit().putString(AutoBitrateChoice.SETTINGS_KEY, AutoBitrateChoice.SOONER).commit();
         assertNull(reason(PreferenceConfiguration.THERMAL_PROTECTION_PREF_STRING));
         prefs.edit().putString(AutoBitrateChoice.SETTINGS_KEY, AutoBitrateChoice.KEEP).commit();
@@ -159,7 +161,7 @@ public class UnusedSettingTagsTest {
         prefs.edit().putString("frame_pacing", "smoothness").commit();
         assertEquals("Not used with Smoothest video", reason(key));
         prefs.edit().putString("frame_pacing", "cap-fps").commit();
-        assertEquals("Not used with Balanced with FPS limit", reason(key));
+        assertEquals("Not used with Balanced with a frame rate limit", reason(key));
         prefs.edit().clear().putString("frame_pacing", "latency")
                 .putBoolean(PreferenceConfiguration.VRR_PREF_STRING, true).commit();
         if (SettingRules.vrrOn(RuntimeEnvironment.getApplication(), prefs)) {
@@ -272,9 +274,9 @@ public class UnusedSettingTagsTest {
     }
 
     @Test
-    public void fractionalVsyncRowStaysAndSaysWhy() {
+    public void changedFractionalVsyncRowStaysAndSaysWhy() {
         prefs.edit().putInt(PreferenceConfiguration.PREFS_VERSION_PREF_STRING, PreferenceConfiguration.PROFILE_NATIVE_VERSION)
-                .putString("frame_pacing", "smoothness").commit();
+                .putString("frame_pacing", "smoothness").putBoolean(SettingRules.FRACTIONAL_VSYNC, false).commit();
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings screen = controller.get();
             Preference row = SettingsStructureTest.open(screen, "display").findPreference(SettingRules.FRACTIONAL_VSYNC);
@@ -318,6 +320,14 @@ public class UnusedSettingTagsTest {
             assertEquals("Needs matching stream and display rate", reason(key));
             assertNull(reason(SettingRules.FRACTIONAL_VSYNC));
             assertNull(reason(SettingRules.PHASE_LOCK));
+
+            // A 60 Hz screen switches to 120 Hz for this stream. Android decides the rate
+            // itself with Reduce refresh rate, so Settings cannot promise a mismatch then.
+            screenAt(60f, 120f);
+            assertEquals("Needs matching stream and display rate", reason(key));
+            prefs.edit().putBoolean(PreferenceConfiguration.REDUCE_REFRESH_RATE_PREF_STRING, true).commit();
+            assertNull(reason(key));
+            prefs.edit().putBoolean(PreferenceConfiguration.REDUCE_REFRESH_RATE_PREF_STRING, false).commit();
 
             // At 1:1 (60 fps on 60 Hz), Fast V-Sync is active and disables Phase Lock.
             screenAt(60f);

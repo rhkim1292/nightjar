@@ -6,15 +6,20 @@ import android.widget.CompoundButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.core.view.ViewCompat;
+
+import com.google.android.material.button.MaterialButton;
 import com.limelight.R;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.preferences.AppQuitOnLeave;
+import com.limelight.preferences.HostStreamSettings;
 import com.limelight.preferences.RowPage;
 import com.limelight.preferences.StreamProfilePicker;
-import com.limelight.preferences.StreamSettings;
 import com.limelight.ui.GlassForm;
 import com.limelight.ui.RowGroup;
 import com.limelight.utils.PlayLinks;
+
+import java.util.function.Consumer;
 
 /**
  * How a game streams, as rows of one surface on its page: its stream settings, the controller, the active profile, whether leaving
@@ -22,24 +27,26 @@ import com.limelight.utils.PlayLinks;
  */
 final class GameDetailRows {
     private final GameDetailActivity activity;
+    private final MaterialButton expand;
+    private final LinearLayout column;
     private final RowGroup group;
     private final View settings, controller, profile, quitOnLeave, link, hide;
-    private final Runnable openSettings;
+    /** Opens the game's own settings at the row of a key, or at the top for null. */
+    private final Consumer<String> openSettings;
     /** The game the switches are for; null while they are not offered. */
     private GameDetailModel game;
     private ComputerDetails pc;
 
-    GameDetailRows(GameDetailActivity activity, LinearLayout column, Runnable openSettings, Runnable chooseProfile) {
+    GameDetailRows(GameDetailActivity activity, LinearLayout column, Consumer<String> openSettings, Runnable chooseProfile) {
         this.activity = activity;
         this.openSettings = openSettings;
+        this.column = column;
         RowPage page = new RowPage(column);
         group = page.surface();
-        settings = name(page.action(group, text(R.string.console_detail_profile), "", page.open(group), openSettings), R.id.detail_profile);
-        // The controller's settings hold for every game, so its row opens Settings.
-        controller = name(page.action(group, text(R.string.settings_section_controller), text(R.string.detail_every_game), page.open(group),
-                () -> StreamSettings.open(activity, StreamSettings.CONTROLLER_SECTION, null)), R.id.detail_controller);
-        controller.setContentDescription(join(text(R.string.settings_section_controller),
-                join(text(R.string.detail_every_game), text(R.string.controller_editor_summary))));
+        expand = column.findViewById(R.id.detail_stream_controls);
+        expand.setOnClickListener(v -> showControls(group.getVisibility() != View.VISIBLE));
+        settings = name(page.action(group, text(R.string.console_detail_profile), "", page.open(group), () -> { }), R.id.detail_profile);
+        controller = name(page.action(group, text(R.string.settings_section_controller), "", page.open(group), () -> { }), R.id.detail_controller);
         profile = name(page.action(group, text(R.string.detail_active_profile), "", page.open(group), chooseProfile), R.id.detail_profile_choose);
         quitOnLeave = name(page.toggle(group, text(R.string.detail_quit_on_leave), "", false, this::setQuitOnLeave), R.id.detail_quit_on_leave);
         link = name(page.action(group, text(R.string.play_link_copy), text(R.string.play_link_copy_note), null, this::copyLink), R.id.detail_copy_link);
@@ -60,16 +67,38 @@ final class GameDetailRows {
         return activity.getString(R.string.settings_joined, first, second);
     }
 
-    /** The game or its PC is not known: nothing here has a target, except the controller. */
+    private void showControls(boolean open) {
+        group.setVisibility(open ? View.VISIBLE : View.GONE);
+        expand.setIconResource(open ? R.drawable.ic_glass_up : R.drawable.ic_glass_down);
+        ViewCompat.setStateDescription(expand, text(open ? R.string.ws_state_expanded : R.string.ws_state_collapsed));
+    }
+
+    /** The game or its PC is not known: nothing here has a target. */
     void clear() {
         game = null;
+        showControls(false);
         show(settings, false);
         // A press that was already on its way finds no game to set up.
         settings.setOnClickListener(null);
+        // Never the main settings from here: a remap there would change every game.
+        show(controller, false);
+        controller.setOnClickListener(null);
         show(profile, false);
         show(quitOnLeave, false);
         show(link, false);
         show(hide, false);
+        showColumn();
+    }
+
+    /** No heading over an empty surface while no row is offered. */
+    private void showColumn() {
+        // The clips above the button belong to the game, even if it has no settings.
+        column.setVisibility(game == null ? View.INVISIBLE : View.VISIBLE);
+        boolean offered = settings.getVisibility() == View.VISIBLE || profile.getVisibility() == View.VISIBLE
+                || quitOnLeave.getVisibility() == View.VISIBLE || link.getVisibility() == View.VISIBLE
+                || hide.getVisibility() == View.VISIBLE;
+        show(expand, offered);
+        if (!offered) showControls(false);
     }
 
     private static void show(View row, boolean shown) {
@@ -80,12 +109,16 @@ final class GameDetailRows {
     void render(GameDetailModel m, ComputerDetails computer, boolean configurable, boolean hidden) {
         game = m;
         show(settings, configurable);
-        settings.setOnClickListener(view -> openSettings.run());
+        settings.setOnClickListener(view -> openSettings.accept(null));
         StreamProfileSummary summary = StreamProfileSummary.of(activity, computer, m.source != null ? m.source.appUuid : null,
-                m.source != null ? m.source.stableId() : null, m.appId);
+                activity.listedUuid, m.appId);
         String values = join(summary.layersOrMain(activity), summary.values);
         line(settings, values);
         settings.setContentDescription(join(text(R.string.game_settings_action), values));
+        show(controller, configurable);
+        line(controller, summary.controller);
+        controller.setContentDescription(join(text(R.string.settings_section_controller), summary.controller));
+        controller.setOnClickListener(view -> openSettings.accept(HostStreamSettings.CONTROLLER_ROW));
         String inUse = StreamProfilePicker.inUse(activity);
         show(profile, inUse != null);
         if (inUse != null) {
@@ -100,6 +133,7 @@ final class GameDetailRows {
         // A TV hides games from Options: its page is low.
         show(hide, offersHide(m) && GlassForm.of(activity) != GlassForm.TELEVISION);
         drawHidden(hidden);
+        showColumn();
     }
 
     void drawHidden(boolean hidden) {
@@ -170,11 +204,11 @@ final class GameDetailRows {
 
     /** The row a remote reaches first from the stage. */
     View first() {
-        return settings.getVisibility() == View.VISIBLE ? settings : controller;
+        return expand;
     }
 
     /** Whether a press on {@code view} leads further, which a hint can name; a switch says itself what it does. */
     boolean opens(View view) {
-        return view == settings || view == controller || view == profile;
+        return view == expand || view == settings || view == controller || view == profile;
     }
 }

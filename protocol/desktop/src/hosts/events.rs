@@ -455,6 +455,7 @@ impl Hosts {
                     }
                 }
                 Event::GameInfo(record) => self.game_info_landed(*record),
+                Event::StoreFacts { id, fetch, facts } => self.store_facts_landed(id, fetch, facts),
                 Event::Art {
                     id,
                     app,
@@ -1023,6 +1024,9 @@ impl Hosts {
         }
         // A newly found address may belong to a host already listed under another one.
         if let Ok(info) = &result {
+            if path == InfoPath::Pinned && info.paired {
+                self.list[index].paired_poll_seq = self.list[index].info_seq;
+            }
             let record = &self.list[index].record;
             let key = resolved
                 .as_ref()
@@ -1117,6 +1121,7 @@ impl Hosts {
                 for (key, settings) in dropped.app_settings {
                     kept.app_settings.entry(key).or_insert(settings);
                 }
+                kept.merge_controller_maps(dropped.controller_maps);
                 kept.quit_on_leave.extend(dropped.quit_on_leave);
                 for a in std::iter::once(dropped.address).chain(dropped.other_addresses) {
                     if a != kept.address && !kept.other_addresses.contains(&a) {

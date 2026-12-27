@@ -8,7 +8,7 @@ use crate::config::{AudioChannels, OverlayMode};
 
 /// Row ids (a row's first settings key, or its action id) that a TV does not draw.
 const HIDDEN: &[&str] = &[
-    // Recommended
+    // Quick settings
     "simple_smoothness",
     "simple_screen",
     "mobile_bitrate",
@@ -73,6 +73,7 @@ const HIDDEN: &[&str] = &[
     "stream_menu_buttons",
     "controller_audio",
     "usb_forwarding",
+    "usb_auto_forwarding",
     // Audio
     // The TV can't place sound itself, and its speakers want none that is made for headphones.
     "spatial_sound",
@@ -115,11 +116,12 @@ const HIDDEN: &[&str] = &[
     "ui_sounds",
     "show_debug_settings",
     "logs",
-    // Advanced
+    // Expert. The desktop's local tools are unavailable on this TV.
     "graphics_card",
     "renderer",
     "display_output",
     "steamos_dock_vrr_recovery",
+    "mcp_troubleshooting_enabled",
     "mcp_computer_use_enabled",
     "mcp_require_session_approval",
     "mcp_human_takeover_cooldown_ms",
@@ -138,7 +140,7 @@ const HIDDEN: &[&str] = &[
 ];
 
 /// Sections with no row left on a TV, left out of its section list.
-const HIDDEN_SECTIONS: &[&str] = &[en("Advanced"), en("Debug")];
+const HIDDEN_SECTIONS: &[&str] = &[en("Debug")];
 
 /// An Apple TV streams with the iPhone's media engine, so it keeps what webOS leaves out (picture,
 /// pacing, upscaling, HDR) and leaves out what an iPhone does (`ios::hides`, `ios::is_ios_only`)
@@ -194,7 +196,7 @@ const APPLE_TV_HIDDEN: &[&str] = &[
 ];
 
 /// The sections an Apple TV is left with nothing in.
-const APPLE_TV_HIDDEN_SECTIONS: &[&str] = &[en("Mouse & keyboard"), en("Advanced")];
+const APPLE_TV_HIDDEN_SECTIONS: &[&str] = &[en("Mouse & keyboard")];
 
 /// Whether PyroWave is on offer. A webOS TV decodes in its video hardware, which has no PyroWave;
 /// an Apple TV decodes it on its processor as an iPhone does.
