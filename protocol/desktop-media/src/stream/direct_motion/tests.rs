@@ -1567,6 +1567,7 @@ fn remote_test_rules(shared: &Shared<TestInput>, pointer: Option<PointerMap>) {
         clicks: Some(ClickRules {
             nav_buttons: true,
             shift_wheel_vertical: false,
+            scroll_speed: 100,
             pointer,
         }),
         keys: Some(KeyRules {
