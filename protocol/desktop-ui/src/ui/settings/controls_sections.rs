@@ -129,6 +129,21 @@ pub(super) fn draw_controls_sections(
             response
         },
     );
+    rows.unused(s.mouse_mode == MouseMode::Automatic, || {
+        not_used_with(mouse_name(s.mouse_mode))
+    });
+    rows.unused(s.camera_drag_available(cfg!(target_os = "macos")), || {
+        not_used_with(tr("Ignore the Mac's pointer acceleration"))
+    });
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["right_drag_camera"],
+        "Capture mouse on right drag",
+        "In Automatic mode, hold the right mouse button to turn the camera, then release it to put the pointer back. Turn this on if the camera spins too fast in games that keep the pointer visible.",
+        |ui, s| toggle(ui, &mut s.right_drag_camera),
+    );
     rows.group(en("Touch & mouse"));
     setting_row(
         ui,
@@ -786,10 +801,29 @@ pub(super) fn draw_controls_sections(
         "Receive uncompressed PCM audio from the PC (~1.5 Mbps stereo, up to 6 Mbps for 7.1). Leave off on slow networks; requires PC support.",
         |ui, s| toggle(ui, &mut s.audio_passthrough),
     );
+    rows.applies(!s.mute_audio, || not_used_with(tr("Mute audio")));
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["sound_buffer"],
+        "Sound buffer",
+        "Leave on Automatic. If sound still crackles, try 40 ms, then more. A larger buffer delays the sound. Applies to the next stream.",
+        |ui, s| {
+            use nightjar_policy::audio_reserve::SoundBuffer;
+            widgets::choice(
+                ui,
+                "sound-buffer",
+                &mut s.sound_buffer,
+                SoundBuffer::ALL,
+                super::rows::sound_buffer_name,
+            )
+        },
+    );
 
     rows.section(ui, en("Streaming"));
     let modes = super::tv::overlay_modes(tv);
-    setting_row(
+    let overlay_row = setting_row(
         ui,
         s,
         rows,
@@ -825,66 +859,9 @@ pub(super) fn draw_controls_sections(
                 .response
         },
     );
-    // The second screen's Control Center can show the overlay without saving it.
-    rows.applies(s.overlay || s.dual_screen, || {
-        trf("Not used without {}", &[&tr("Performance overlay")])
-    });
-    setting_row(
-        ui,
-        s,
-        rows,
-        &["overlay_position"],
-        "Overlay position",
-        "Screen corner for the performance overlay.",
-        |ui, s| {
-            widgets::choice(
-                ui,
-                "overlay-position",
-                &mut s.overlay_position,
-                crate::config::OverlayCorner::ALL,
-                |v| tr(v.label()),
-            )
-        },
-    );
-    rows.applies(s.overlay || s.dual_screen, || {
-        trf("Not used without {}", &[&tr("Performance overlay")])
-    });
-    setting_row(
-        ui,
-        s,
-        rows,
-        &["overlay_size"],
-        "Overlay size",
-        "Automatic keeps it small but readable. Choose a larger size if you sit farther away.",
-        |ui, s| {
-            let on = crate::ui::viewport_scale::overlay_size_here(ui.ctx(), tv);
-            let list = Combo::from_id_salt("overlay-size");
-            overlay_size_list(ui, list, &mut s.overlay_size, on)
-        },
-    );
-    rows.applies(s.overlay || s.dual_screen, || {
-        trf("Not used without {}", &[&tr("Performance overlay")])
-    });
-    setting_row(
-        ui,
-        s,
-        rows,
-        &["overlay_panel_opacity"],
-        "Overlay opacity",
-        "Lower it to see more of the game through the overlay and soften it on OLED screens; text gets harder to read over bright scenes. At 100% nothing shines through.",
-        |ui, s| {
-            slider(
-                ui,
-                &mut s.overlay_panel_opacity,
-                nightjar_policy::overlay::OPACITY,
-                5.0,
-                percent,
-                |rail| rail.step_by(5.0),
-                |field| field.suffix("%"),
-            )
-        },
-    );
-    rows.always();
+    if overlay_row.is_some() && s.overlay && !tv && !cfg!(target_os = "ios") {
+        super::super::stream_hud::preview(ui, s, ctx.ui_zoom);
+    }
     // A PC's own page tests that PC; the main settings test the paired one chosen. Every
     // paired PC has ping, jitter and loss; the speed where it has a test (`network_test`).
     if let Some(pc) = network_test_pc(connection_pcs, *test_pc) {
@@ -920,6 +897,65 @@ pub(super) fn draw_controls_sections(
                 }
                 action
             },
+        );
+    }
+    if rows.commands_offered {
+        rows.group(en("Commands"));
+        let command_field = |ui: &mut Ui, id: Id, value: &mut String| {
+            ui.scope(|ui| {
+                ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, *OUTLINE_VARIANT);
+                ui.add(
+                    egui::TextEdit::singleline(value)
+                        .id(id)
+                        .desired_width(ui.available_width().min(320.0))
+                        .char_limit(nightjar_policy::client_commands::MAX_COMMAND_CHARS)
+                        .font(regular(text::BODY))
+                        .hint_text(tr("Not set")),
+                )
+            })
+            .inner
+        };
+        setting_row(
+            ui,
+            s,
+            rows,
+            &["client_command_start"],
+            "Start command",
+            "Runs on this computer just before the stream starts, as typed, with your own rights. It only delays the launch when Wait until finished is on, and a failure never stops the stream.",
+            |ui, s| {
+                command_field(
+                    ui,
+                    Id::unique("client command start"),
+                    &mut s.client_command_start,
+                )
+            },
+        );
+        setting_row(
+            ui,
+            s,
+            rows,
+            &["client_command_end"],
+            "End command",
+            "Runs on this computer when the stream ends for good, including after a failed start. Reconnects and resolution changes do not run it; if Nightjar crashes, it runs at the next start.",
+            |ui, s| {
+                command_field(
+                    ui,
+                    Id::unique("client command end"),
+                    &mut s.client_command_end,
+                )
+            },
+        );
+        rows.applies(!s.client_command_start.trim().is_empty(), || {
+            trf("Not used without {}", &[&tr("Start command")])
+        });
+        setting_row(
+            ui,
+            s,
+            rows,
+            &["client_command_wait"],
+            "Wait until finished",
+            "Waits up to 10 seconds for the start command before starting the game, off by default. A command still running after that keeps running.",
+            |ui, s| toggle(ui, &mut s.client_command_wait),
         );
     }
     rows.group(en("Connection"));
@@ -1004,6 +1040,9 @@ pub(super) fn draw_controls_sections(
         "Prevents Wi-Fi power saving from batching video frames into stutters by filling quiet gaps with tiny packets. Slightly increases Wi-Fi battery use; requires PC support.",
         |ui, s| toggle(ui, &mut s.wifi_keepawake),
     );
+    // webOS polls all PCs with the device preference, even when older settings
+    // contain a per-PC override. The other launchers support per-PC control.
+    rows.when(!layered || !rows.tv || rows.apple_tv);
     setting_row(
         ui,
         s,
@@ -1013,6 +1052,10 @@ pub(super) fn draw_controls_sections(
         "Connect to your PC from outside your home network without port forwarding. First connect once at home or through a VPN.",
         |ui, s| toggle(ui, &mut s.internet_play),
     );
+    rows.always();
+    if !layered {
+        super::private_networks::show(ui, s, rows);
+    }
     setting_row(
         ui,
         s,
@@ -1041,6 +1084,66 @@ pub(super) fn draw_controls_sections(
         |ui, s| toggle(ui, &mut s.stream_tips),
     );
     rows.group("");
+    // The second screen's Control Center can show the overlay without saving it.
+    rows.applies(s.overlay || s.dual_screen, || {
+        trf("Not used without {}", &[&tr("Performance overlay")])
+    });
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["overlay_position"],
+        "Overlay position",
+        "Screen corner for the performance overlay.",
+        |ui, s| {
+            widgets::choice(
+                ui,
+                "overlay-position",
+                &mut s.overlay_position,
+                crate::config::OverlayCorner::ALL,
+                |v| tr(v.label()),
+            )
+        },
+    );
+    rows.applies(s.overlay || s.dual_screen, || {
+        trf("Not used without {}", &[&tr("Performance overlay")])
+    });
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["overlay_size"],
+        "Overlay size",
+        "Automatic keeps it small but readable. Choose a larger size if you sit farther away.",
+        |ui, s| {
+            let on = crate::ui::viewport_scale::overlay_size_here(ui.ctx(), tv);
+            let list = Combo::from_id_salt("overlay-size");
+            overlay_size_list(ui, list, &mut s.overlay_size, on)
+        },
+    );
+    rows.applies(s.overlay || s.dual_screen, || {
+        trf("Not used without {}", &[&tr("Performance overlay")])
+    });
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["overlay_panel_opacity"],
+        "Overlay opacity",
+        "Lower it to see more of the game through the overlay and soften it on OLED screens; text gets harder to read over bright scenes. At 100% nothing shines through.",
+        |ui, s| {
+            slider(
+                ui,
+                &mut s.overlay_panel_opacity,
+                nightjar_policy::overlay::OPACITY,
+                5.0,
+                percent,
+                |rail| rail.step_by(5.0),
+                |field| field.suffix("%"),
+            )
+        },
+    );
+    rows.always();
     let compact =
         super::tv::overlay_mode(rows.tv, s.overlay_mode) == crate::config::OverlayMode::Compact;
     rows.applies(s.overlay && compact || s.dual_screen, || {

@@ -241,6 +241,9 @@ pub(crate) fn mobile_context_with_info(
             ui::safe_area::classify_form_factor(true, is_pad, width_pt, height_pt)
         },
         touch_device: !cfg!(target_os = "tvos"),
+        // The launcher's own: it knows what the player last used.
+        finger: false,
+        clicked: false,
         duo: duo_layout(window, zoom),
     }
 }
@@ -250,12 +253,12 @@ pub(crate) fn mobile_context_with_info(
 fn duo_layout(window: *mut SDL_Window, zoom: f32) -> Option<ui::safe_area::Duo> {
     let ui_window = ios_bridge::uikit_window(window);
     ios_bridge::is_foldable(ui_window).then(|| ui::safe_area::Duo {
+        zoom,
         fold: ios_bridge::fold_division(ui_window).map(|f| {
             egui::Rect::from_min_size(egui::pos2(f.x, f.y) / zoom, egui::vec2(f.w, f.h) / zoom)
         }),
-        // Both are the launcher's: the rail's side is set with its room (`with_rail_room`).
+        // The launcher's: set with the rail's room (`with_rail_room`).
         rail_right: false,
-        finger: false,
     })
 }
 
@@ -474,7 +477,9 @@ pub(crate) fn log_display(window: *mut SDL_Window, display: Display) {
         (true, None) => ", no native mode listed".to_owned(),
     };
     // Own Space's Native stops below a MacBook's notch (`space_notch_rows`).
-    let notch = match panel_pixels(id).map(|(_, h)| space_notch_rows(window, id, h)) {
+    let notch = match panel_pixels(id)
+        .filter(|&(_, h)| space_notch_rows(window, id, h) > 0)
+        .map(|(_, h)| h.saturating_sub(display.height)) {
         Some(rows) if rows > 0 => format!(", {rows} rows beside the notch left out for Own Space"),
         _ => String::new(),
     };
@@ -703,7 +708,7 @@ pub(crate) fn register_hooks() {
         });
         nightjar_core::hosts::io::set_backup_on_save(config::back_up_copy);
     }
-    nightjar_desktop_config::register_internet_hook(nightjar_core::internet::set_enabled);
+    nightjar_desktop_config::register_internet_hook(private_networks::setting_changed);
     shortcuts_runtime::register_hooks();
     platform_hooks::register(platform_hooks::PlatformHooks {
         pyrowave_probe: |device, ten_bit, auto_renderer| {
@@ -839,34 +844,75 @@ pub(crate) fn prepare_process_env() -> Vec<String> {
     // Before SDL, VAAPI or Vulkan load Mesa.
     #[cfg(target_os = "linux")]
     {
+        let setting = saved_amd_low_latency_decode();
+        let has_battery = amd_decode::system_has_battery();
         let get = |name: &str| std::env::var(name).ok();
         notes.push(amd_decode_note(
+            setting,
             get("NIGHTJAR_AMD_LOW_LATENCY_DECODE").as_deref(),
+            has_battery,
             get("AMD_DEBUG").as_deref(),
             get("R600_DEBUG").as_deref(),
             get("RADV_PERFTEST").as_deref(),
         ));
-        amd_decode::request();
+        amd_decode::request_with(setting, has_battery);
     }
     notes
+}
+
+/// Reads `amd_low_latency_decode` directly from saved `settings.json` without creating folders or
+/// touching backup state (called in `prepare_process_env` before `logpipe::start` and `apply_pending`).
+#[cfg(target_os = "linux")]
+pub(crate) fn saved_amd_low_latency_decode() -> config::AmdLowLatencyDecode {
+    let Ok(dir) = config::config_dir() else {
+        return config::AmdLowLatencyDecode::default();
+    };
+    saved_amd_low_latency_decode_in(&dir)
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn saved_amd_low_latency_decode_in(dir: &std::path::Path) -> config::AmdLowLatencyDecode {
+    #[derive(serde::Deserialize)]
+    struct SavedAmdDecode {
+        #[serde(default)]
+        amd_low_latency_decode: config::AmdLowLatencyDecode,
+    }
+    let Ok(text) = std::fs::read_to_string(dir.join("settings.json")) else {
+        return config::AmdLowLatencyDecode::default();
+    };
+    serde_json::from_str::<SavedAmdDecode>(&text)
+        .map(|saved| saved.amd_low_latency_decode)
+        .unwrap_or_default()
 }
 
 /// Formats the AMD low-latency decode environment note before Mesa loads so `main` can write it
 /// once `logpipe` captures stderr.
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn amd_decode_note(
+    setting: config::AmdLowLatencyDecode,
     switch: Option<&str>,
+    has_battery: bool,
     amd_debug: Option<&str>,
     r600_debug: Option<&str>,
     radv_perftest: Option<&str>,
 ) -> String {
-    match amd_decode::variables(switch, amd_debug, r600_debug, radv_perftest) {
-        Some((amd, radv)) => format!(
-            "nightjar: AMD low-latency decode asked for: AMD_DEBUG={amd} RADV_PERFTEST={radv} (Mesa drivers with lowlatencydec use it)"
+    match amd_decode::decide(
+        setting,
+        switch,
+        has_battery,
+        amd_debug,
+        r600_debug,
+        radv_perftest,
+    ) {
+        amd_decode::Decision::Enable {
+            amd_debug: amd,
+            radv_perftest: radv,
+            reason,
+        } => format!(
+            "nightjar: AMD low-latency decode asked for ({reason}): AMD_DEBUG={amd} RADV_PERFTEST={radv} (Mesa drivers with lowlatencydec use it)"
         ),
-        None => {
-            "nightjar: AMD low-latency decode not asked for (NIGHTJAR_AMD_LOW_LATENCY_DECODE=0)"
-                .to_owned()
+        amd_decode::Decision::Skip { reason } => {
+            format!("nightjar: AMD low-latency decode not asked for ({reason})")
         }
     }
 }
@@ -937,6 +983,32 @@ pub(crate) fn clear_picked_copies(temp: &std::path::Path) {
     }
 }
 
+/// The Siri Remote already sends keys. A clickpad touch must not also move focus or click on
+/// the PC, and the remote must not occupy a gamepad slot.
+#[cfg(any(target_os = "tvos", test))]
+fn remote_hints(mut set: impl FnMut(*const std::ffi::c_char, &std::ffi::CStr)) {
+    // Keep gamepads out of UIKit. A keyless Menu press then belongs to the remote.
+    set(SDL_HINT_APPLE_TV_CONTROLLER_UI_EVENTS, c"0");
+    set(SDL_HINT_TV_REMOTE_AS_JOYSTICK, c"0");
+    set(SDL_HINT_TOUCH_MOUSE_EVENTS, c"0");
+}
+
+#[test]
+fn siri_remote_sends_keys_without_a_mouse_or_gamepad() {
+    let mut hints = Vec::new();
+    remote_hints(|key, value| {
+        // SAFETY: SDL hint names are static NUL-terminated strings.
+        hints.push((unsafe { std::ffi::CStr::from_ptr(key) }, value.to_owned()));
+    });
+    for key in [
+        c"SDL_APPLE_TV_CONTROLLER_UI_EVENTS",
+        c"SDL_TV_REMOTE_AS_JOYSTICK",
+        c"SDL_TOUCH_MOUSE_EVENTS",
+    ] {
+        assert!(hints.contains(&(key, c"0".to_owned())));
+    }
+}
+
 /// Sets SDL hints, resolves Linux KMS/desktop backend selection, and initializes SDL subsystems.
 pub(crate) fn init_sdl() -> Result<(), String> {
     sdl::set_hint(SDL_HINT_APP_NAME, c"Nightjar");
@@ -957,17 +1029,20 @@ pub(crate) fn init_sdl() -> Result<(), String> {
     sdl::set_hint(SDL_HINT_TRACKPAD_IS_TOUCH_ONLY, c"1");
     #[cfg(any(target_os = "ios", target_os = "tvos"))]
     {
-        sdl::set_hint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, c"2");
+        // A stream holds back the swipes from the screen's edges (`App::hold_edge_swipes`).
+        sdl::set_hint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, c"0");
         sdl::set_hint(SDL_HINT_ORIENTATIONS, ios_bridge::ANY_ORIENTATION);
         sdl::set_hint(SDL_HINT_RETURN_KEY_HIDES_IME, c"1");
         ios_bridge::start_network_monitor();
     }
     #[cfg(target_os = "ios")]
     clear_picked_copies(&std::env::temp_dir());
-    // The Siri Remote drives the launcher with its keys (arrows, Return, Escape for Menu). As a
-    // joystick it would also reach the PC as a second controller, a DualSense nobody holds.
     #[cfg(target_os = "tvos")]
-    sdl::set_hint(SDL_HINT_TV_REMOTE_AS_JOYSTICK, c"0");
+    remote_hints(|key, value| {
+        // SAFETY: the remote routing contract requires these static hints even with an
+        // environment override. SDL copies the strings before returning.
+        unsafe { SDL_SetHintWithPriority(key, value.as_ptr(), SDL_HINT_OVERRIDE) };
+    });
     // Keep Alt+Tab and the Windows key for the host while the keyboard is grabbed.
     sdl::set_hint(SDL_HINT_ALLOW_ALT_TAB_WHILE_GRABBED, c"0");
     sdl::set_hint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, c"0");

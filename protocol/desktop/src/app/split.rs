@@ -93,6 +93,15 @@ enum EndedWhileStarting {
 }
 
 impl SplitScreen {
+    pub(super) fn finish_client_commands(&self) {
+        if let Some(other) = self.other() {
+            other.plan.client_commands.end();
+        }
+        if let Some(EndedWhileStarting::Reconnects(plan)) = &self.ended {
+            plan.client_commands.end();
+        }
+    }
+
     fn side(&self, side: Side) -> &SideSetup {
         &self.setup.sides[side.index()]
     }
@@ -248,10 +257,48 @@ impl SplitScreen {
     }
 }
 
+/// The other side's plan while a split screen side starts (or waits to reconnect): its commands
+/// are shared when the starting side's settings resolve to the same layer and text.
+pub(super) fn other_side_plan<'a>(
+    split: Option<&'a SplitScreen>,
+    current: Option<&'a LaunchPlan>,
+    other: Option<&'a LaunchPlan>,
+) -> Option<&'a LaunchPlan> {
+    let split = split?;
+    let starting = split.starting?;
+    let target = starting.other();
+    if split.current == target {
+        if let Some(plan) = current {
+            return Some(plan);
+        }
+    } else if let Some(plan) = other {
+        return Some(plan);
+    }
+    match &split.ended {
+        Some(EndedWhileStarting::Reconnects(plan)) => Some(plan),
+        None | Some(EndedWhileStarting::Gone) => None,
+    }
+}
+
 /// The controllers that drive the Control Center: the presenting side's (`pads`), or the other
 /// side's where that side opened it.
 pub(crate) fn menu_pads<'a>(split: Option<&'a SplitScreen>, pads: &'a Gamepads) -> &'a Gamepads {
     split.and_then(SplitScreen::driving_pads).unwrap_or(pads)
+}
+
+/// A side can name its own profile in place of the screen and network selection.
+pub(crate) fn launch_profile<'a>(
+    split: Option<&SplitScreen>,
+    host_id: u64,
+    profiles: &'a config::Profiles,
+    network: crate::network::Kind,
+) -> Option<&'a config::Profile> {
+    let own = split
+        .and_then(|split| split.starting.map(|side| split.side(side)))
+        .filter(|side| side.host == host_id)
+        .and_then(|side| side.profile);
+    let id = own.or_else(|| profiles.selected(network))?;
+    profiles.entries.iter().find(|p| p.id == id)
 }
 
 /// The controllers a reconnect tells its PC of: `pads`, or the other side's set where that is the
@@ -602,7 +649,7 @@ impl App {
     fn split_profile_settings(&self, profile: Option<u64>) -> config::Settings {
         let profiles = &self.launcher.profiles;
         match profile.and_then(|id| profiles.entries.iter().find(|p| p.id == id)) {
-            Some(p) => p.settings.apply(&self.launcher.settings),
+            Some(p) => p.apply(&self.launcher.settings),
             None => self.launcher.settings.clone(),
         }
     }
@@ -746,6 +793,7 @@ impl App {
             (Answer::PauseAndPlay, None) => self.command(Command::PauseAndPlay),
             (Answer::Replace, None) => self.command(Command::ConfirmReplace),
             (Answer::Replace, Some((named, target))) => {
+                self.pending_replace = None;
                 let (host, app) = (split.side(side).host, split.side(side).app);
                 if self.hosts.get(host).and_then(|h| h.running_app()) == Some(named) {
                     self.pending_launch = Some((host, app));
@@ -869,16 +917,6 @@ impl App {
             eprintln!("nightjar: split screen: a side's start was given up");
             self.split_side_gone(None);
         }
-    }
-
-    /// The settings a split screen side's start begins with, in place of the profile a stream
-    /// would use: the side's own profile over the main settings. None outside a split start.
-    pub(crate) fn split_base_settings(&self, host_id: u64) -> Option<config::Settings> {
-        let split = self.split.as_ref()?;
-        let side = split.starting?;
-        let setup = split.side(side);
-        (setup.host == host_id && setup.profile.is_some())
-            .then(|| self.split_profile_settings(setup.profile))
     }
 
     /// The settings a side's stream would start with, before its split screen size and
@@ -2575,6 +2613,69 @@ mod tests {
         }
     }
 
+    #[test]
+    fn turn_off_after_a_full_screen_reconnect_keeps_the_split_sides_profile() {
+        use crate::network::Kind;
+        use config::NativeDecoding::{Automatic, Off, On};
+
+        let mut main = config::Settings {
+            native_decoding: Automatic,
+            ..alone()
+        };
+        let profile = |id, name, choice| {
+            let mut own = config::Overrides::default();
+            own.capture(
+                &config::Settings {
+                    native_decoding: choice,
+                    ..main.clone()
+                },
+                &["native_decoding"],
+            );
+            config::Profile::new(id, name, own)
+        };
+        let mut profiles = config::Profiles {
+            active: Some(11),
+            entries: vec![profile(11, "A", On), profile(22, "B", Automatic)],
+            ..Default::default()
+        };
+        let mut split = split(false, true);
+        split.starting = Some(Side::Second);
+        split.setup.sides[1].profile = Some(22);
+        let selected = launch_profile(Some(&split), 2, &profiles, Kind::Other).unwrap();
+        assert_eq!(selected.id, 22);
+        let mut plan = launch_plan(selected.apply(&main));
+        plan.host_id = 2;
+        plan.profile_id = Some(selected.id);
+        assert_eq!(plan.settings.native_decoding, Automatic);
+        plan.take_shape(split.shape(Side::Second, Size::Half).unwrap());
+        plan.take_shape(split.shape(Side::Second, Size::Whole).unwrap());
+        assert_eq!(Shape::of(&plan.settings).size, DISPLAY);
+        assert_eq!(profiles.selected(Kind::Other), Some(11));
+
+        let mut live = plan.settings.clone();
+        let file = plan.turn_off_native(&mut live, None, &mut profiles, &mut main);
+        assert_eq!(file, Some(config::DecoderOverrideFile::Profiles));
+        assert_eq!(profiles.entries[0].apply(&main).native_decoding, On);
+        assert_eq!(profiles.entries[1].apply(&main).native_decoding, Off);
+        assert_eq!(
+            (live.native_decoding, plan.settings.native_decoding),
+            (Off, Off)
+        );
+
+        // A missing side profile must never redirect Turn off to the active one.
+        profiles.entries.truncate(1);
+        assert!(launch_profile(Some(&split), 2, &profiles, Kind::Other).is_none());
+        assert_eq!(
+            launch_profile(None, 2, &profiles, Kind::Other).unwrap().id,
+            11
+        );
+        assert_eq!(
+            plan.turn_off_native(&mut live, None, &mut profiles, &mut main),
+            None
+        );
+        assert_eq!(profiles.entries[0].apply(&main).native_decoding, On);
+    }
+
     /// The stream a second PC joined drops while that one connects, and waits: beside it, it comes
     /// back in its half, and alone, as the second did not start, as it was.
     #[test]
@@ -2841,6 +2942,48 @@ mod tests {
         assert!(matches!(
             takeover_exit(Exit::Reconnect, true),
             Exit::Reconnect
+        ));
+    }
+
+    #[test]
+    fn the_other_split_sides_plan_is_found_for_sharing_commands() {
+        let mut first = launch_plan(alone());
+        first.host_id = 11;
+        let mut second = launch_plan(alone());
+        second.host_id = 22;
+        let mut split = split(false, false);
+        split.current = Side::First;
+        split.starting = Some(Side::First);
+        assert!(other_side_plan(Some(&split), None, None).is_none());
+        // The second side starts beside the first, which is streaming.
+        split.starting = Some(Side::Second);
+        assert!(std::ptr::eq(
+            other_side_plan(Some(&split), Some(&first), None).unwrap(),
+            &first
+        ));
+        // The first side starts again beside the second, which is streaming.
+        split.current = Side::Second;
+        split.starting = Some(Side::First);
+        assert!(std::ptr::eq(
+            other_side_plan(Some(&split), Some(&second), None).unwrap(),
+            &second
+        ));
+        // The first side dropped while the second starts and waits to reconnect.
+        split.current = Side::First;
+        split.starting = Some(Side::Second);
+        split.ended = Some(EndedWhileStarting::Reconnects(Box::new(first.clone())));
+        assert_eq!(
+            other_side_plan(Some(&split), None, None).unwrap().host_id,
+            11
+        );
+        split.ended = None;
+        assert!(other_side_plan(Some(&split), None, None).is_none());
+        // The starting side presents and its other side is beside it.
+        split.current = Side::Second;
+        split.starting = Some(Side::Second);
+        assert!(std::ptr::eq(
+            other_side_plan(Some(&split), None, Some(&first)).unwrap(),
+            &first
         ));
     }
 }

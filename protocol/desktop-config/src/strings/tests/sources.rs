@@ -1,7 +1,11 @@
 //! Source inventories for the desktop localization table tests (`SOURCES` and `MARKED_ONLY`).
 
 /// The UI sources, up to their test modules.
-pub(super) const SOURCES: [(&str, &str); 177] = [
+pub(super) const SOURCES: [(&str, &str); 184] = [
+    (
+        "ui/settings/private_networks.rs",
+        include_str!("../../../../desktop-ui/src/ui/settings/private_networks.rs"),
+    ),
     (
         "ui/settings/bitrate.rs",
         include_str!("../../../../desktop-ui/src/ui/settings/bitrate.rs"),
@@ -34,6 +38,10 @@ pub(super) const SOURCES: [(&str, &str); 177] = [
     (
         "full_chroma.rs",
         include_str!("../../../../desktop-media/src/full_chroma.rs"),
+    ),
+    (
+        "client_commands.rs",
+        include_str!("../../../../desktop-media/src/client_commands.rs"),
     ),
     (
         "autostart.rs",
@@ -243,6 +251,10 @@ pub(super) const SOURCES: [(&str, &str); 177] = [
     (
         "ui/controller_studio.rs",
         include_str!("../../../../desktop-ui/src/ui/controller_studio.rs"),
+    ),
+    (
+        "ui/controller_studio/input.rs",
+        include_str!("../../../../desktop-ui/src/ui/controller_studio/input.rs"),
     ),
     (
         "ui/controller_studio/test_mode.rs",
@@ -659,6 +671,10 @@ pub(super) const SOURCES: [(&str, &str); 177] = [
         include_str!("../../../../desktop-ui/src/glyphs.rs"),
     ),
     (
+        "input_source.rs",
+        include_str!("../../../../desktop-ui/src/input_source.rs"),
+    ),
+    (
         "network_test.rs",
         include_str!("../../../../desktop-ui/src/network_test.rs"),
     ),
@@ -674,10 +690,35 @@ pub(super) const SOURCES: [(&str, &str); 177] = [
         "ui/work/head.rs",
         include_str!("../../../../desktop-ui/src/ui/work/head.rs"),
     ),
+    (
+        "stream/overlay.rs",
+        include_str!("../../../../desktop-media/src/stream/overlay.rs"),
+    ),
+    (
+        "stream/stats.rs",
+        include_str!("../../../../desktop-media/src/stream/stats.rs"),
+    ),
+    ("performance.rs", include_str!("../../performance.rs")),
 ];
 
-/// Read for its marked texts and its toasts only: the stream code keeps its own overlay lines.
-pub(super) const MARKED_ONLY: [(&str, &str); 82] = [
+/// Read for its marked texts and its toasts only. The desktop HUD belongs in SOURCES.
+pub(super) const MARKED_ONLY: [(&str, &str); 84] = [
+    (
+        "sdl.rs",
+        include_str!("../../../../desktop-media/src/sdl.rs"),
+    ),
+    (
+        "traverse/overlay/messages.rs",
+        include_str!("../../../../traverse/src/overlay/messages.rs"),
+    ),
+    (
+        "stream/enhance.rs",
+        include_str!("../../../../desktop-media/src/stream/enhance.rs"),
+    ),
+    (
+        "stream/metalfx.rs",
+        include_str!("../../../../desktop-media/src/stream/metalfx.rs"),
+    ),
     (
         "stream/adaptation.rs",
         include_str!("../../../../desktop-media/src/stream/adaptation.rs"),
@@ -697,10 +738,6 @@ pub(super) const MARKED_ONLY: [(&str, &str); 82] = [
     (
         "ui/stream_hud/shots.rs",
         include_str!("../../../../desktop-ui/src/ui/stream_hud/shots.rs"),
-    ),
-    (
-        "stream/overlay.rs",
-        include_str!("../../../../desktop-media/src/stream/overlay.rs"),
     ),
     (
         "stream/mouse_mode.rs",
@@ -774,10 +811,6 @@ pub(super) const MARKED_ONLY: [(&str, &str); 82] = [
     (
         "stream/connect/failure_text.rs",
         include_str!("../../../../desktop-media/src/stream/connect/failure_text.rs"),
-    ),
-    (
-        "stream/stats.rs",
-        include_str!("../../../../desktop-media/src/stream/stats.rs"),
     ),
     (
         "stream/input.rs",

@@ -149,6 +149,7 @@ final class PadEditor extends FrameLayout {
         panel.offerController(controllerName, this.forController);
         setClickable(true);
         panel.update();
+        skin().pictures.prepare(store(), draft, surface::invalidate);
         panel.animateEntrance();
     }
 
@@ -965,6 +966,69 @@ final class PadEditor extends FrameLayout {
                 .create());
     }
 
+    // Pending pictures live with the undo history. Discarding an edit must leave no picture in backups.
+    private final java.util.Map<String, String> pictures = new java.util.HashMap<>();
+
+    void applyKeyEdit(PadCustomButton target, PadCustomButton updated) {
+        if (target != selectedButton()) return;
+        recordCheckpoint();
+        // A pending picture may have arrived after the picker copied the button.
+        target.copyBindingAndLabelFrom(updated);
+        draft.resolveGroups();
+        notifyEdited();
+    }
+
+    void choosePicture() {
+        Activity activity = findActivity(getContext());
+        PadCustomButton selected = selectedButton();
+        if (activity == null || selected == null || !PadPicturePicker.allowed(activity)) return;
+        showSubDialog(new NavigationDialogBuilder(getContext())
+                .setTitle(R.string.pad_picture_choose)
+                .setMessage(R.string.pad_picture_warning)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, (dialog, which) ->
+                        PadPicturePicker.open(activity, pictureResult(selected))).create());
+    }
+
+    java.util.function.Consumer<String> pictureResult(PadCustomButton target) {
+        int revision = ++target.pictureRevision;
+        return encoded -> {
+            if (revision == target.pictureRevision) acceptPicture(target, encoded);
+        };
+    }
+
+    void acceptPicture(PadCustomButton target, String encoded) {
+        if (target.bindingKind == PadCustomButton.BindingKind.SLIDER) return;
+        if (!isAttachedToWindow() || target != draft.customButton(target.id)) return;
+        if (encoded == null) {
+            android.widget.Toast.makeText(getContext(), R.string.pad_picture_failed, android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        String id = PadPictures.id(encoded);
+        pictures.put(id, encoded);
+        if (!PadPictures.fits(store().getAll(), pictures)) {
+            pictures.remove(id);
+            android.widget.Toast.makeText(getContext(), R.string.pad_picture_full, android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        recordCheckpoint();
+        target.setPicture(id);
+        skin().pictures.icons.put(id, PadPictures.decode(id, encoded));
+        changed();
+    }
+
+    PadLayout draftForSave() {
+        if (!pictures.isEmpty()) {
+            android.content.SharedPreferences.Editor edit = store().edit();
+            for (PadCustomButton button : draft.customButtons()) {
+                String encoded = pictures.get(button.picture);
+                if (encoded != null) edit.putString(PadPictures.PREFIX + button.picture, encoded);
+            }
+            edit.apply();
+        }
+        return draft;
+    }
+
     private static Activity findActivity(Context context) {
         while (context instanceof ContextWrapper) {
             if (context instanceof Activity) return (Activity) context;
@@ -1020,6 +1084,7 @@ final class PadEditor extends FrameLayout {
     }
 
     void changed() {
+        skin().pictures.prepare(store(), draft, surface::invalidate);
         panel.update();
         surface.invalidate();
     }

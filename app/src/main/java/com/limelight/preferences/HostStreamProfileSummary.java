@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.preference.Preference;
 import android.preference.PreferenceCategory;
 import android.view.View;
+import android.widget.Toast;
 
 import com.limelight.LimeLog;
 import com.limelight.R;
@@ -13,17 +14,24 @@ import com.limelight.binding.video.DisplayFrameRatePolicy;
 import com.limelight.binding.video.UpscalingPolicy;
 import com.limelight.computers.ComputerDatabaseManager;
 import com.limelight.computers.HostCapabilityCache;
+import com.limelight.nativeapi.ConsoleRepository;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.HostCapabilities;
 import com.limelight.nvstream.http.PairingManager;
 import com.limelight.nvstream.wol.WakeOnLanSender;
 import com.limelight.nvstream.wol.WakeTargets;
+import com.limelight.outside.GamesOutside;
 import com.limelight.preferences.HostStreamProfile.Field;
 import com.limelight.ui.HostFeatureGate;
+import com.limelight.ui.NavigationDialogBuilder;
+import com.limelight.utils.FrontendExportStore;
+import com.limelight.utils.FrontendExporter;
+import com.limelight.utils.FrontendSync;
 import com.limelight.utils.HelpLauncher;
 import com.limelight.utils.HostDetailsDialog;
 import com.limelight.utils.PyroWavePaceStore;
 import com.limelight.utils.ServerHelper;
+import com.limelight.utils.UiHelper;
 
 import java.util.List;
 
@@ -83,8 +91,11 @@ final class HostStreamProfileSummary {
                 actionRow(screen, host, "set_on_pc", R.string.hub_sync_sheet_title, () -> com.limelight.ui.HubProfileSheet.show(screen, pc))
                         .setSummary(R.string.hub_sync_sheet_summary);
             }
-            actionRow(screen, host, "frontend_export", R.string.frontend_export_menu, screen::startFrontendExport)
-                    .setSummary(HostFrontendExporter.exportSummary(screen, pc));
+            if (GamesOutside.canPublishShortcuts(pc)) {
+                actionRow(screen, host, "frontend_export", R.string.frontend_export_menu, screen::startFrontendExport)
+                        .setSummary(HostFrontendExporter.exportSummary(screen, pc));
+                host.addPreference(onlyFavouritesRow(screen, pc));
+            }
             if (screen.canPinShortcuts()) {
                 actionRow(screen, host, "shortcut", R.string.pc_settings_shortcut, screen::pinShortcut)
                         .setSummary(R.string.pc_settings_shortcut_summary);
@@ -98,6 +109,56 @@ final class HostStreamProfileSummary {
             actionRow(screen, host, "unpair", R.string.pcview_menu_unpair_pc, () -> screen.hostActions.confirmUnpair(screen.computer));
         }
         actionRow(screen, host, "remove", R.string.pcview_menu_delete_pc, () -> screen.hostActions.confirmRemove(screen.computer));
+    }
+
+    private static Preference onlyFavouritesRow(HostStreamSettings screen, ComputerDetails pc) {
+        MaterialSwitchPreference row = new MaterialSwitchPreference(screen, null);
+        row.setKey("frontend_favourites");
+        row.setLayoutResource(R.layout.settings_preference);
+        row.setPersistent(false);
+        row.setTitle(R.string.frontend_only_favourites);
+        row.setSummaryOn(R.string.frontend_only_favourites_on);
+        row.setSummaryOff(R.string.frontend_only_favourites_off);
+        row.setChecked(FrontendExportStore.onlyFavourites(screen, pc.uuid));
+        row.setOnPreferenceChangeListener((preference, on) -> {
+            if (Boolean.TRUE.equals(on)) {
+                Boolean ready = ConsoleRepository.prepareFavouritesExport(screen, false);
+                if (ready == null) {
+                    Toast.makeText(screen, R.string.frontend_favourites_unreadable, Toast.LENGTH_LONG).show();
+                    return false;
+                }
+                boolean confirm = !ready;
+                if (ready && HostFrontendExporter.hasExport(screen, pc.uuid)) {
+                    FrontendExporter.Selection proposed = new FrontendExporter(screen, pc).selection(true);
+                    if (proposed.error != 0) {
+                        Toast.makeText(screen, proposed.error, Toast.LENGTH_LONG).show();
+                        return false;
+                    }
+                    confirm = proposed.apps.isEmpty();
+                }
+                if (confirm) {
+                    UiHelper.showDialog(screen, new NavigationDialogBuilder(screen)
+                            .setTitle(R.string.frontend_only_favourites)
+                            .setMessage(R.string.frontend_favourites_first)
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                                // Only a missing list at first use may be initialized by this prompt.
+                                if (Boolean.TRUE.equals(ConsoleRepository.prepareFavouritesExport(screen, !ready))) {
+                                    FrontendExportStore.setOnlyFavourites(screen, pc.uuid, true);
+                                    row.setChecked(true);
+                                    FrontendSync.appListChanged(screen, pc);
+                                } else {
+                                    Toast.makeText(screen, R.string.frontend_favourites_unreadable, Toast.LENGTH_LONG).show();
+                                }
+                            }).create());
+                    return false;
+                }
+            }
+            FrontendExportStore.setOnlyFavourites(screen, pc.uuid, (Boolean) on);
+            FrontendSync.appListChanged(screen, pc);
+            return true;
+        });
+        return row;
     }
 
     /** Whether {@code pc} has set something for this device or a game: it may do so, or take it back, with each sync. */

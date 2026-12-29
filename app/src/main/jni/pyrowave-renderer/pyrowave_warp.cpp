@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from joemossjr16/artemis-android-pyrowave 387d3a5c.
+// Modified 2026-12-28 for RamazanKara/Rubylight to latch residual motion and refresh scanline changes.
 // PyroWave Frame Warp HUD mask staging, shift uniforms, warp pipelines and redraws.
 
 #include "pyrowave_renderer_internal.h"
@@ -62,15 +63,18 @@ int64_t Renderer::nextWarpVsync(int64_t now) const {
 // signalled, so the GPU is not reading it). The HUD stays in place only where the host's mask
 // for this shift is the one the draw reads (`mask`). Returns warp()'s code; `seq` gets the
 // input count read before it, so input sent meanwhile shows as new at the next vsync.
-int32_t Renderer::setWarpShift(int index, const FrameWarpApi *warp, int32_t mask, float *out, uint32_t *seq) {
+int32_t Renderer::setWarpShift(int index, const FrameWarpApi *warp, int32_t mask, float *out, uint32_t *seq, bool *leads) {
     WarpSlot &slot = warpSlots[index];
     *seq = warp->input_seq();
     const int32_t code = warp->warp(slot.frameNumber, out);
+    *leads = warp->leads() != 0;
     if (code == FRAME_WARP_INACTIVE) frameWarpStill(out);
     slot.shiftMapped[0] = out[0];
     slot.shiftMapped[1] = out[1];
     slot.shiftMapped[2] = code >= 0 && code == mask ? 1.0f : 0.0f;
-    slot.shiftMapped[3] = 0.0f;
+    const float scale = frameGenApi ? frameGenApi->cover_scale() : 0.0f;
+    slot.shiftMapped[3] = scale > 0.0f && (!genRuns() || index != generation->slot ||
+            !generation->schedule.adjacentPair()) ? -1.0f : scale;
     // vec4 lens, then vec4 v2
     std::memcpy(slot.shiftMapped + 4, out + 4, 4 * sizeof(float));
     frameWarpV2Row(out, slot.shiftMapped + 8);
@@ -81,8 +85,8 @@ int32_t Renderer::setWarpShift(int index, const FrameWarpApi *warp, int32_t mask
 // input count `seq` (setWarpShift()); `newPicture` unless it was a redraw. Where redraws can be
 // replaced, it is kept to draw again until a newer picture is ready (PyroWaveSchedule::hold).
 // `dueNs` is the vsync a paced present asked for, else 0.
-void Renderer::warpShown(int index, const float *out, int32_t code, uint32_t seq, int64_t dueNs, bool newPicture) {
-    warpDrawn.note(code, out, seq);
+void Renderer::warpShown(int index, const float *out, int32_t code, uint32_t seq, int64_t dueNs, bool newPicture, bool leads) {
+    warpDrawn.note(code, out, seq, leads);
     if (newPicture) warpLookAfterPicture = true;
     warpLastPresentNs = nowNs();
     warpDueNs = dueNs;
@@ -116,9 +120,9 @@ bool Renderer::redrawSlot(int index, int64_t vsyncNs) {
     // Peeked, so a vsync that draws nothing is not counted; setWarpShift() takes what is drawn
     float peeked[FRAME_WARP_FLOATS] = {};
     const bool active = warp->peek(warpSlots[index].frameNumber, peeked) != FRAME_WARP_INACTIVE;
-    if (!frameWarpMoved(warpDrawn.px[0], warpDrawn.px[1], warpDrawn.cross[0], warpDrawn.cross[1],
-                        active ? peeked[2] : 0.0f, active ? peeked[3] : 0.0f,
-                        active ? peeked[10] : 0.0f, active ? peeked[11] : 0.0f)) {
+    if (!warpDrawn.moved(active, peeked) &&
+            !(genRuns() && generation->schedule.adjacentPair() && generation->schedule.phaseAt(vsyncNs) > 0.0f && frameGenApi->cover_changed() &&
+              generation->engine.moves(generation->schedule.held()))) {
         if (!active && warpDrawn.px[0] == 0.0f && warpDrawn.px[1] == 0.0f &&
             warpDrawn.cross[0] == 0.0f && warpDrawn.cross[1] == 0.0f) {
             warpDrawn.active = false;
@@ -170,8 +174,9 @@ bool Renderer::presentAgain(int index, const FrameWarpApi *warp, int64_t fillNs,
     float warpOut[FRAME_WARP_FLOATS];
     frameWarpStill(warpOut);
     uint32_t warpSeq = 0;
+    bool warpLeads = false;
     int32_t warpCode = FRAME_WARP_INACTIVE;
-    if (warp != nullptr) warpCode = setWarpShift(index, warp, warpMask, warpOut, &warpSeq);
+    if (warp != nullptr) warpCode = setWarpShift(index, warp, warpMask, warpOut, &warpSeq, &warpLeads);
 
     VkPresentTimeGOOGLE presentTime = {0, 0};
     if (displayTimingSupported && presentMode.load(std::memory_order_relaxed) != VK_PRESENT_MODE_MAILBOX_KHR) {
@@ -183,14 +188,14 @@ bool Renderer::presentAgain(int index, const FrameWarpApi *warp, int64_t fillNs,
     const bool shown = presented == VK_SUCCESS || presented == VK_SUBOPTIMAL_KHR;
     if (warp != nullptr) {
         warpSlots[index].generation = warpSlots[index].writing;
-        if (shown) warpShown(index, warpOut, warpCode, warpSeq, desiredNs != 0 ? fillNs : 0, false);
+        if (shown) warpShown(index, warpOut, warpCode, warpSeq, desiredNs != 0 ? fillNs : 0, false, warpLeads);
     }
     if (generation && shown) {
         generation->schedule.onDrawn(genPhase);
         if (genPhase > 0.0f && fillNs != 0) generation->predicted++;
     }
     if (presented == VK_ERROR_OUT_OF_DATE_KHR) return outdatedAgain(stale);
-    if (shown && preacquireImages) {
+    if (shown && preacquireImages && !directScreen.shown()) {
         imageHold.preacquire([this](uint32_t *image) { return acquireImage(image, 0); });
     }
     return shown || check(presented, "vkQueuePresentKHR(redraw)");

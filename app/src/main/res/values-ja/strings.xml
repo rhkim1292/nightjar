@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">フルクロマ</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">マウスや右スティックで視点を動かしたとき、最新のフレームをずらして表示に即座に反映します。PC の対応が必要です（Dolby Vision 画面では HDR10 を使用）。</string>
+    <string name="summary_frame_warp">カメラの向きを変える反応を速くします。PC から次のフレームが届く前に、マウスやスティックに合わせて画面が動きます。Rubylight が最初に各ゲームを学習するため、少しプレイすると動作し始めます。アップスケーリングを置き換えることがあります。対応する PC が必要です。</string>
     <string name="title_motion_cover">失われたフレームを補う</string>
-    <string name="summary_motion_cover">フレームが失われたとき、最後のフレームが止まらずカメラに合わせて動き続けます。キャラクターの姿勢はそのままで、画面の端がぼやけることがあります。PC の対応が必要です。</string>
+    <string name="summary_motion_cover">弱い Wi-Fi やモバイル回線向けです。フレームが失われたとき、最後のフレームが止まらずカメラに合わせて動き続けます。画面の端がぼやけることがあります。安定した回線では何もしません。対応する PC が必要です。</string>
     <string name="motion_cover_unavailable">このストリームでは「失われたフレームを補う」はオフです: %1$s</string>
     <string name="motion_cover_replaces_upscaling">「失われたフレームを補う」ではアップスケーリングなしで映像を描画します。</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: 確定 %1$s px/カウント、遅延 %2$s ms、シフト %3$s px（最大 %4$s）</string>
@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">コントローラー</string>
     <string name="title_checkbox_vibrate_fallback">振動をデバイスで再現</string>
     <string name="summary_checkbox_vibrate_fallback">コントローラーに振動モーターがない場合、プレイヤー 1 の振動をこのデバイスの振動で再現します。</string>
+    <string name="title_checkbox_vibrate_always">この端末を常に振動させる</string>
+    <string name="summary_checkbox_vibrate_always">コントローラーが振動するときも、プレイヤー1の振動をこの端末で感じられます。コントローラーの振動が弱い場合やモーターが故障した場合にオンにしてください。</string>
     <string name="title_seekbar_vibrate_fallback_strength">デバイスの振動の強さ</string>
     <string name="summary_seekbar_vibrate_fallback_strength">コントローラーの代わりにこのデバイスが振動するときの強さです。</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
@@ -357,7 +359,7 @@
     <string name="upscaling_sharpness_value">%1$d%%</string>
     <string name="upscaling_direct">オフ（直接出力）</string>
     <string name="title_vulkan_render">Vulkanで描画</string>
-    <string name="summary_vulkan_render">対応するフレーム生成オーバーレイを使う場合やフロントバッファーを試す場合に Vulkan を有効にします。アップスケーリングが無効になり、遅延が増えることがあります。</string>
+    <string name="summary_vulkan_render">対応するフレーム生成オーバーレイや、「画面へ直接表示」の「最速（ティアリングあり）」を使う場合に Vulkan を有効にします。アップスケーリングが無効になり、遅延が増えることがあります。</string>
     <string name="vulkan_render_fallback">Vulkan描画は使われません。%1$s</string>
     <string name="vulkan_reason_pyrowave">PyroWaveの映像では使われません。</string>
     <string name="vulkan_reason_api">Android 10以降が必要です。</string>
@@ -507,6 +509,7 @@
     <string name="summary_hdr_shield_firmware_update">HDR を有効にするには NVIDIA SHIELD Android TV のファームウェアを更新してください</string>
     <string name="full_range_vulkan_switched">デコーダーがフルレンジを適用しないため、黒レベルを正しく保てるように Vulkan に切り替えました。</string>
     <string name="full_range_vulkan_unavailable">このデバイスでは全色域を表示できないため、暗い部分の見え方が変わる場合があります。</string>
+    <string name="launch_warning_split_controllers">コントローラーを2台使うには、Nightjar のコントローラー設定で「プレイヤーを分ける」を選び、各ゲームで別々のコントローラーを選択してください。</string>
     <string name="launch_warning_virtual_display_unavailable">PCの仮想ディスプレイを使用できないため、このストリームは物理ディスプレイを表示します。</string>
     <string name="launch_warning_virtual_display_disabled_by_client">このデバイスがPC本体のディスプレイを要求したため、ストリームは仮想ディスプレイを使用しません。</string>
     <string name="frame_warp_update_host">Frame Warp はオフです: 最新バージョンの Nightjar と PC のストリーミングアプリが必要です。</string>
@@ -551,7 +554,7 @@
     <string name="wake_relay_unreachable">Nightjar はウェイクリレー (%1$s) に接続できませんでした。電源が入っていてオンラインか確認してから、もう一度お試しください。</string>
     <string name="wake_relay_elsewhere">ウェイクリレー (%1$s) は %2$s と同じネットワークにないため、ウェイクできませんでした。</string>
     <string name="wake_relay_network">Nightjar はこのネットワークで接続を開けませんでした。インターネット接続を確認して、もう一度お試しください。</string>
-    <string name="wake_relay_none">%1$s はまだホームネットワークの外からウェイクできません。外出先からウェイクするには、自宅の常時オンのコンピューターで Nightjar を開き、設定 › ストリーミングの「リモートウェイク中継」をオンにしてください。</string>
+    <string name="wake_relay_none">%1$s はまだホームネットワークの外からウェイクできません。外出先からウェイクするには、自宅の常時オンのコンピューターまたは Android TV で Nightjar を開き、設定 › ストリーミングの「リモートウェイクリレー」をオンにしてください。</string>
     <string name="settings_section_controller">コントローラー</string>
     <string name="controller_editor_summary">スティック、トリガー、振動、モーション、ボタン</string>
     <string name="controller_settings_menu">コントローラー設定</string>
@@ -716,10 +719,8 @@
     <string name="decoder_cpu_warmup_balanced">バランス</string>
     <string name="decoder_cpu_warmup_strong">強</string>
     <string name="decoder_cpu_warmup_sustained">連続（バッテリー消費大）</string>
-    <string name="title_vulkan_front_buffer">Vulkan フロントバッファー</string>
-    <string name="summary_vulkan_front_buffer">「低遅延」と「超低遅延」では、PyroWave または「Vulkanで描画」で表示中の画像に直接描画します。画面のちらつきやずれが生じる場合や、フレーム生成用のオーバーレイを使う場合はオフにしてください。</string>
     <string name="vulkan_front_buffer_unavailable">Nightjar はこのストリームに標準の映像出力を使っています。</string>
-    <string name="vulkan_front_buffer_compression_unconfirmed">GPU ドライバーがフレームバッファー圧縮を有効のままにしました。ティアリング境界に乱れが出る場合は Vulkan フロントバッファーをオフにしてください。</string>
+    <string name="vulkan_front_buffer_compression_unconfirmed">GPU ドライバーがフレームバッファー圧縮を有効のままにしました。ティアリング境界に乱れが出る場合は「画面へ直接表示」を「オン」にしてください。</string>
     <string name="title_phase_lock">ディスプレイ位相ロック</string>
     <string name="summary_phase_lock">対応PCにディスプレイのリフレッシュタイミングを通知し、走査直前にフレームを届けることで遅延とカクつきを抑えます。ディスプレイのタイミングが不安定な場合以外はオンのままにしてください。</string>
     <string name="title_wifi_keepawake">Wi-Fiをスリープさせない</string>
@@ -1153,7 +1154,7 @@
     <string name="conn_metered_bitrate">そのため、ここではビットレートを低くしています。設定の「%1$s」で変更できます。</string>
     <string name="pacing_ultra">超低遅延</string>
     <string name="title_frame_generation">このデバイスでのフレーム生成</string>
-    <string name="summary_frame_generation">画面の空いたリフレッシュを予測したフレームで埋めます。120 Hz の画面で 60 fps がよりなめらかに動き、遅延は増えません。速い場面では小さな乱れが出ることがあり、GPU とバッテリーの消費が増えます。「自動」は動きを最も速く検出できる方法を選びます。「低遅延」では使われません。</string>
+    <string name="summary_frame_generation">画面がストリームより速いとき、たとえば 120 Hz の画面で 60 fps のときに動きをなめらかにします。操作の反応が速くなるわけではありません。 Frame Warp をオンにすると、自分で行う視点の回転は Frame Warp が滑らかにします。横移動やカットシーンなど、その他のカメラの動きは滑らかさが下がることがあります。速い場面では小さな乱れが出ることがあり、消費電力が増えます。少し遅延を加えることがある「バランス」のフレームペーシングが必要です。</string>
     <string name="frame_generation_unavailable">このストリームではフレーム生成はオフです: %1$s</string>
     <string name="frame_generation_reason_slow">GPU の処理が間に合いません</string>
     <string name="frame_generation_reason_search">この GPU では動き検索が動作しません</string>
@@ -1182,4 +1183,13 @@
     <string name="ws_access_full">フルアクセス</string>
     <string name="ws_access_allow">許可</string>
     <string name="ws_access_confirm">この PC の「仕事」で「%1$s」を許可しますか？</string>
+    <string name="title_direct_to_screen">画面へ直接表示</string>
+    <string name="direct_to_screen_on">オン（おすすめ）</string>
+    <string name="direct_to_screen_fastest">最速（ティアリングあり）</string>
+    <string name="summary_direct_to_screen">PyroWave は各画像を Android のキューに入れず、画面へ直接表示します。「最速（ティアリングあり）」は「低遅延」と「超低遅延」で表示中の画像に描画します。H.264、HEVC、AV1 では「Vulkanで描画」が必要です。フレーム生成用のオーバーレイが動かなくなった場合は「オフ」を選んでください。</string>
+    <string name="title_checkbox_wake_relay">リモートウェイクリレー</string>
+    <string name="summary_checkbox_wake_relay">ペアリング済みのデバイスが外出先から、このテレビを経由して、このローカルネットワーク上のスリープ中の PC をウェイクできるようにします。ポート開放は不要です。バックグラウンドで通知を控えめに表示して実行し、ストリーミング中は一時停止します。PC 側でも「リモートウェイクリレー」と「インターネット経由でプレイ」をオンにし、このテレビに「ホストの管理」を許可してください。</string>
+    <string name="wake_relay_host_running">バックグラウンドで実行中。</string>
+    <string name="wake_relay_host_paused">ストリーミング中は一時停止中。</string>
+    <string name="wake_relay_host_turn_off">オフにする</string>
 </resources>

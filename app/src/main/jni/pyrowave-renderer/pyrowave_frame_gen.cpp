@@ -161,7 +161,7 @@ void Renderer::genPicture(int index, int64_t shownNs, bool sentAgain) {
     picture.width = width;
     picture.height = height;
     picture.searchTimeNs = timeNs;
-    picture.frameWarp = warpDrawn.active;
+    picture.frameWarp = warpDrawn.leads;
     picture.onlyCompare = !fills && !repeats;
     picture.decoded.id = gen.pictures;
     std::atomic<int> *reads = &gen.reads[size_t(index)];
@@ -199,9 +199,26 @@ bool Renderer::genFill(int index, const PyroWaveFill &fill, bool *stale) {
     // Whether or not it is drawn, the next one looked at is a later one
     gen.lastShownNs = shownNs;
     if (index != gen.slot || !genRuns()) return true;
-    if (!gen.schedule.fills(shownNs, presentTiming.periodNs()) ||
-        (gen.schedule.phaseAt(shownNs) > 0.0f && !gen.engine.moves(gen.schedule.held()))) return true;
-    return presentAgain(index, warpApi.load(std::memory_order_acquire), shownNs, fill.desiredNs, stale);
+    const FrameWarpApi *warp = warpApi.load(std::memory_order_acquire);
+    const int64_t periodNs = presentTiming.periodNs();
+    if (!gen.schedule.fills(shownNs, periodNs, warp != nullptr)) return true;
+    if (gen.schedule.phaseAt(shownNs) > 0.0f && !gen.engine.moves(gen.schedule.held())) {
+        const int64_t held = gen.schedule.held();
+        const int64_t deadlineNs = pyroFillMoveDeadlineNs(fill, periodNs);
+        constexpr int64_t kWaitSliceNs = 300'000;
+        framegen::MoveWait wait = framegen::MoveWait::Pending;
+        while (wait == framegen::MoveWait::Pending) {
+            const int64_t remainingNs = deadlineNs - nowNs();
+            if (remainingNs <= 0) break;
+            {
+                std::lock_guard<std::mutex> lock(slotMutex);
+                if (stopPresenter || failed || (stale == nullptr && schedule.ready() >= 0)) return true;
+            }
+            wait = gen.engine.waitMoves(held, std::min(remainingNs, kWaitSliceNs));
+        }
+        if (wait != framegen::MoveWait::Ready) return true;
+    }
+    return presentAgain(index, warp, shownNs, fill.desiredNs, stale);
 }
 
 // A real picture is ready ahead of its refresh, `targetNs`, and handed over at `submitNs`: the
@@ -210,9 +227,10 @@ bool Renderer::genFill(int index, const PyroWaveFill &fill, bool *stale) {
 bool Renderer::genFillBefore(int64_t targetNs, int64_t submitNs) {
     bool stale = false;
     while (true) {
-        const PyroWaveFill fill = genNext(nowNs());
+        PyroWaveFill fill = genNext(nowNs());
         if (fill.shownNs == 0 || fill.shownNs > targetNs - presentTiming.periodNs() / 2 ||
             fill.wakeNs + framegen::kDrawNs > submitNs) return true;
+        fill.latestStartNs = submitNs - framegen::kDrawNs;
         int index;
         {
             std::unique_lock<std::mutex> lock(slotMutex);

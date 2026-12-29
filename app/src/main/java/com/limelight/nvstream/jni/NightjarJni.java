@@ -277,6 +277,8 @@ public final class NightjarJni {
 
     public static native boolean frameWarpOffered();
 
+    public static native void frameWarpDisplay(float refreshHz, int rotation);
+
     public static native boolean wifiKeepAwakeActive();
 
     public static native void setWifiKeepAwakeUplink(boolean enabled);
@@ -957,6 +959,40 @@ public final class NightjarJni {
 
     private static native String nativeWakeRelayRequest(long id, String bundle, WakeRelayListener listener);
 
+    /** Opens the TV wake-relay worker on the app's private files directory; 0 on failure. */
+    public static long wakeRelayHostOpen(String filesDir, String deviceName) {
+        ensureLoaded();
+        return nativeWakeRelayHostOpen(filesDir, deviceName);
+    }
+
+    /** Starts, stops or pauses the TV wake-relay worker. False when it cannot serve yet: nothing is paired. */
+    public static boolean wakeRelayHostSync(long handle, boolean enabled, boolean streaming) {
+        if (handle <= 0) return false;
+        ensureLoaded();
+        return nativeWakeRelayHostSync(handle, enabled, streaming);
+    }
+
+    /** The worker's JSON status, without secrets. */
+    public static String wakeRelayHostStatus(long handle) {
+        if (handle <= 0) return "{}";
+        ensureLoaded();
+        return nativeWakeRelayHostStatus(handle);
+    }
+
+    public static void wakeRelayHostStop(long handle) {
+        if (handle <= 0) return;
+        ensureLoaded();
+        nativeWakeRelayHostStop(handle);
+    }
+
+    private static native long nativeWakeRelayHostOpen(String filesDir, String deviceName);
+
+    private static native boolean nativeWakeRelayHostSync(long handle, boolean enabled, boolean streaming);
+
+    private static native String nativeWakeRelayHostStatus(long handle);
+
+    private static native void nativeWakeRelayHostStop(long handle);
+
     public static String gameInfoCall(String request) {
         ensureLoaded();
         return nativeGameInfoCall(request);
@@ -973,6 +1009,14 @@ public final class NightjarJni {
     private static native String nativeSharpColorCall(String request);
 
     private static native String nativeInternetPlayCall(String request);
+
+    // Membership edits return an empty string on success or an error to show locally.
+    public static native String privateNetworksInit(String root, String device, boolean tailscale, boolean zerotier);
+    public static native void privateNetworksEnabled(boolean enabled);
+    public static native String privateNetworksConfigure(String provider, String network, boolean routes);
+    public static native String privateNetworksRemove(String id);
+    public static native String privateNetworksLogin(String id);
+    public static native String privateNetworksStatus();
 
     private static native String nativeOpenPlayCall(String request);
 

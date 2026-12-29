@@ -1965,6 +1965,7 @@ mod device_loss_tests {
         let (pacing, vrr) = stream::present::pacing_for(&settings, false, false);
         let plan = LaunchPlan {
             host_id: 42,
+            profile_id: None,
             record: Default::default(),
             host_name: "PC".into(),
             info: nightjar_core::http::ServerInfo::parse(xml, 47989).expect("valid xml"),
@@ -2031,6 +2032,7 @@ mod device_loss_tests {
             start_or_resume: false,
             resume_bitrate_kbps: None,
             resume_quality: None,
+            client_commands: Default::default(),
         };
         let mut pending = Some(Box::new(plan));
         let mut dialog = Dialog::ConfirmReplace {

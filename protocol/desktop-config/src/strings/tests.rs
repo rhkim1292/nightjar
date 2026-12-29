@@ -18,6 +18,15 @@ fn a_longer_notice_shows_longer_within_limits() {
 }
 
 #[test]
+fn private_networks_translate_validation_and_lifecycle_but_keep_provider_details() {
+    with_lang(Lang::De, || {
+        assert!(tr("Enter a managed 16-digit ZeroTier network ID").contains("16-stellige"));
+        assert!(tr("Play over the internet is off").contains("ausgeschaltet"));
+        assert_eq!(tr("SDK 4711"), "SDK 4711");
+    });
+}
+
+#[test]
 fn english_is_the_literal_and_german_is_looked_up() {
     assert_eq!(translate(Lang::En, "Add PC"), "Add PC");
     assert_eq!(translate(Lang::De, "Add PC"), "PC hinzufügen");
@@ -1183,8 +1192,14 @@ fn match_arm_texts_in_radeon_go_through_en() {
 #[test]
 fn a_translated_text_is_not_used_bare() {
     // The catch-all: whatever call it is in, a literal that has a German entry and is not in
-    // tr(), trf(), en() or a helper's text argument would show in English. The stream
-    // overlay's labels stay English and are not read here.
+    // tr(), trf(), en() or a helper's text argument would show in English. This
+    // includes the live Debug overlay. Only the copy for reports stays English.
+    for file in ["stream/stats.rs", "stream/overlay.rs", "performance.rs"] {
+        assert!(
+            SOURCES.iter().any(|(name, _)| *name == file),
+            "{file} must be checked for bare labels"
+        );
+    }
     let table = lookup(Lang::De);
     let at: std::collections::HashSet<(&str, usize)> =
         marked().iter().map(|m| (m.file, m.at)).collect();

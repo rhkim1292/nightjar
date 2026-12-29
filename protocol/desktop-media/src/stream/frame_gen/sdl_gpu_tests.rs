@@ -98,7 +98,16 @@ fn upload_grey(device: Device, shape: Shape) -> Planes {
 pub(in crate::stream::frame_gen) fn read(
     device: Device,
     texture: Texture,
+    size: (u32, u32),
+) -> Vec<u8> {
+    read_bytes(device, texture, size, 1)
+}
+
+fn read_bytes(
+    device: Device,
+    texture: Texture,
     (width, height): (u32, u32),
+    texel: u32,
 ) -> Vec<u8> {
     // SAFETY: a live device and texture; the buffer is as large as what is copied.
     unsafe {
@@ -106,7 +115,7 @@ pub(in crate::stream::frame_gen) fn read(
             device.0,
             &SDL_GPUTransferBufferCreateInfo {
                 usage: SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
-                size: width * height,
+                size: width * height * texel,
                 ..Default::default()
             },
         );
@@ -129,11 +138,162 @@ pub(in crate::stream::frame_gen) fn read(
         SDL_EndGPUCopyPass(copy);
         assert!(device.submit_fenced(commands).unwrap().wait());
         let mapped = SDL_MapGPUTransferBuffer(device.0, buffer, false).cast::<u8>();
-        let bytes = std::slice::from_raw_parts(mapped, (width * height) as usize).to_vec();
+        let bytes = std::slice::from_raw_parts(mapped, (width * height * texel) as usize).to_vec();
         SDL_UnmapGPUTransferBuffer(device.0, buffer);
         SDL_ReleaseGPUTransferBuffer(device.0, buffer);
         bytes
     }
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn parallax_uses_supported_layers_and_leaves_out_the_camera_once() {
+    on_device(|device| {
+        let size = (272, 144);
+        let gpu = SdlGpu::new(device, Pipelines::new(device).unwrap(), size).unwrap();
+        let t = &gpu.textures;
+        // Six blocks to the right of centre, on its row. Two supporting blocks per side.
+        let at = 4 * 17 + 14;
+        let upload_xy = |values: &[[f32; 2]], size| {
+            let bytes: Vec<_> = values
+                .as_flattened()
+                .iter()
+                .flat_map(|x| x.to_ne_bytes())
+                .collect();
+            upload_as(device, SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT, &bytes, size).unwrap()
+        };
+        let finish = |flow: [f32; 5], camera: f32, flags: u32, confident: bool| {
+            let mut field = [[0.0, 0.0]; 17 * 9];
+            for (p, x) in field[at - 2..=at + 2].iter_mut().zip(flow) {
+                p[0] = x;
+            }
+            let mut votes = [[1.0, 0.0]; 17 * 9];
+            if !confident {
+                votes[at] = [0.0, 1.0];
+            }
+            let filled = upload_xy(&field, t.blocks);
+            let gate = upload_xy(&votes, t.blocks);
+            let middle = upload_xy(&[[camera, 0.0]], (1, 1));
+            let inputs = [filled.1[0], gate.1[0], middle.1[0]];
+            let commands = device.commands().unwrap();
+            let pass = Step(Pass::Finish, &inputs, t.motion[0], t.blocks);
+            // SAFETY: this thread's textures and command buffer on the live device.
+            unsafe {
+                gpu.run(commands, &pass, 0, flags);
+                assert!(device.submit_fenced(commands).unwrap().wait());
+            }
+            let bytes = read_bytes(device, t.motion[0], t.blocks, 8);
+            let value = |i| half(u16::from_ne_bytes(bytes.as_chunks::<2>().0[4 * at + i]));
+            let pixels = |v: f32| (v * size.0 as f32).round() as i32;
+            let (x, z) = (value(0), value(2));
+            if flags == LESS_CAMERA {
+                assert!(z > 1.0);
+                [pixels((z - 4.0) / 16.0), pixels(x)]
+            } else {
+                [pixels(x), pixels(z)]
+            }
+        };
+        // The 11-pixel measurement lies closer to the 12-pixel surface than to the 4-pixel one.
+        let strafe = [4.0, 4.0, 11.0, 12.0, 12.0];
+        for flags in [0, LESS_CAMERA] {
+            assert_eq!(finish(strafe, 4.0, flags, true), [12, 8]);
+            assert_eq!(finish(strafe, 4.0, flags, false), [11, 7]);
+        }
+        let reversed = strafe.map(|v| -v);
+        assert_eq!(finish(reversed, -4.0, 0, true), [-12, -8]);
+        assert_eq!(finish(reversed, 4.0, 0, true), [-11, -15]);
+        // Forward motion. On each plane, displacement scales with distance from centre.
+        let forward = [4.0, 5.0, 11.0, 14.0, 16.0];
+        assert_eq!(finish(forward, 0.0, 0, true), [12, 12]);
+        assert_eq!(finish(forward.map(|v| -v), 0.0, 0, true), [-12, -12]);
+        // An unsupported edge and a midpoint with no preferred layer retain their motion.
+        assert_eq!(finish([4.0, 4.0, 10.0, 12.0, 4.0], 4.0, 0, true), [10, 6]);
+        assert_eq!(finish([4.0, 4.0, 8.0, 12.0, 12.0], 4.0, 0, true), [8, 4]);
+    });
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn a_pan_leaves_only_the_motion_of_the_foreground() {
+    on_device(|device| {
+        const W: usize = TEST_WIDTH;
+        const H: usize = TEST_HEIGHT;
+        let size = (W as u32, H as u32);
+        let (noise, _) = test_pictures();
+        // Pan four pixels per picture with and without a faster square. Keep
+        // the one-pixel case small so it barely shifts the camera estimate.
+        // Each set bit hides a row of texture behind a constant stripe.
+        // The eight-row pattern hides every ordinary pan probe.
+        const CHECKER: u16 = 0xa969;
+        for (extra, side, plain_rows, flicker) in [
+            (1, 64, 0, false),
+            (8, 128, 0, false),
+            (8, 128, 0x9999, false),
+            (8, 128, 0x6969, false),
+            // A checkerboard leaves the last probe as the only evidence.
+            (8, 128, CHECKER, false),
+            // The same stripes move with the camera, with and without
+            // one luma code of flicker on the textured rows.
+            (0, 128, 0x6969, false),
+            (0, 128, 0x6969, true),
+            (0, 0, 0, false),
+        ] {
+            let mut gpu = SdlGpu::new(device, Pipelines::new(device).unwrap(), size).unwrap();
+            for step in 0..5 {
+                let left = 192 + (4 + extra) * step;
+                let picture: Vec<_> = (0..W * H)
+                    .map(|at| {
+                        let (x, y) = (at % W, at / W);
+                        if (left..left + side).contains(&x) && (128..128 + side).contains(&y) {
+                            let row = y % BLOCK;
+                            let checker = plain_rows == CHECKER
+                                && row == 14
+                                && ((x - left) / BLOCK + y / BLOCK).is_multiple_of(2);
+                            if checker || plain_rows & (1 << row) != 0 {
+                                96
+                            } else {
+                                let luma = noise[y * W + x - left];
+                                luma.saturating_add(u8::from(flicker && step & 1 != 0))
+                            }
+                        } else {
+                            noise[y * W + (x + W - 4 * step) % W]
+                        }
+                    })
+                    .collect();
+                let texture = upload(device, &picture, size).unwrap();
+                let less_camera = step == 4;
+                // SAFETY: this thread's texture of the live device.
+                unsafe { gpu.picture(step as u32, texture.1[0], size, less_camera) }.unwrap();
+                if step < 3 {
+                    continue;
+                }
+
+                // Both finish layouts after warmup. Check every block of the pan,
+                // including the exposed edge. For the square check its centre,
+                // clear of the occlusions at its edges.
+                let t = &gpu.textures;
+                let bytes = read_bytes(device, t.motion[gpu.turn().0], t.blocks, 8);
+                let values = bytes.as_chunks::<2>().0;
+                for (at, v) in values.as_chunks::<4>().0.iter().enumerate() {
+                    let x = at % (W / BLOCK) * BLOCK + BLOCK / 2;
+                    let y = at / (W / BLOCK) * BLOCK + BLOCK / 2;
+                    let inside = |start| start + side / 4..start + 3 * side / 4;
+                    if extra > 0 && !(inside(left).contains(&x) && inside(128).contains(&y)) {
+                        continue;
+                    }
+                    assert_eq!(half(u16::from_ne_bytes(v[2])) > 1.0, less_camera);
+                    let channel = if less_camera { 0 } else { 2 };
+                    let dx = half(u16::from_ne_bytes(v[channel])) * W as f32;
+                    let dy = half(u16::from_ne_bytes(v[channel + 1])) * H as f32;
+                    let error = (dx - extra as f32).hypot(dy);
+                    assert!(
+                        error <= if extra == 0 { 0.0 } else { 0.05 },
+                        "at ({x}, {y}), less_camera={less_camera}, plain_rows={plain_rows:#06x}, flicker={flicker}: residual ({dx}, {dy}), expected ({extra}, 0)"
+                    );
+                }
+            }
+        }
+    });
 }
 
 #[test]
@@ -183,15 +343,22 @@ fn a_predicted_picture_is_the_newest_one_moved_on() {
             let half = gpu.moved(5, planes, shape, size, 0.5).unwrap().unwrap();
             assert_ne!(half[0], half[1]);
             let (half, next) = (read(device, half[2], size), picture(5));
+            // All the movement is camera movement. When a late warp already took it
+            // into account, the same search should leave the newest picture in place.
+            let residual = gpu.moved(5, planes, shape, size, 2.5).unwrap().unwrap();
+            let residual = read(device, residual[2], size);
             let mut wrong = 0;
+            let mut doubled = 0;
             for y in 96..H - 96 {
                 for x in 96..W - 96 {
                     let expected = next[(y + 2) * W + x - 4];
                     wrong += u32::from(half[y * W + x].abs_diff(expected) > 3);
+                    doubled += u32::from(residual[y * W + x].abs_diff(next[y * W + x]) > 3);
                 }
             }
             let all = ((H - 192) * (W - 192)) as u32;
             assert!(wrong * 50 < all, "{wrong} of {all} pixels are not moved");
+            assert!(doubled * 50 < all, "{doubled} of {all} pixels moved twice");
         }
     });
 }

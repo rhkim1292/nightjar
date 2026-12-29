@@ -664,6 +664,45 @@ fn click_last(f: &mut Frames, text: &str) -> Vec<Command> {
     f.click_at(at, egui::PointerButton::Primary)
 }
 
+/// Selecting the current scope gives focus back to its trigger. On webOS
+/// the Magic Remote pointer hides the ring, the remote arrows and D-pad restore it.
+#[test]
+fn webos_pointer_click_hides_the_scope_ring_until_navigation() {
+    use crate::input_source::InputSource;
+    let mut f = fresh_settings(1280.0);
+    f.l.tv = true;
+    f.size = vec2(1280.0, 720.0);
+    let scope = "All PCs and games";
+    let ring = |f: &Frames| !meshes_holding(&f.shapes, shade::FOCUS_RING_COLOR.get()).is_empty();
+    for nav in [
+        InputSource::Remote,
+        InputSource::Pad(crate::glyphs::Style::Xbox),
+    ] {
+        f.l.input_source = InputSource::None;
+        f.l.clicked = true;
+        f.l.set_pointer_context(&f.ctx, Default::default());
+        f.settle();
+        click_text(&mut f, scope);
+        assert!(shows(&f, "Manage profiles"));
+        click_last(&mut f, scope);
+        assert!(!shows(&f, "Manage profiles"));
+        assert_eq!(
+            f.ctx.memory(|m| m.focused()),
+            Some(Id::unique("settings-scope"))
+        );
+        assert!(!ring(&f));
+
+        f.l.input_source = nav;
+        f.l.set_pointer_context(&f.ctx, Default::default());
+        f.press(Key::ArrowDown);
+        assert!(ring(&f), "{nav:?}");
+        f.l.input_source = InputSource::None;
+        f.l.set_pointer_context(&f.ctx, Default::default());
+        f.frame(vec![egui::Event::PointerMoved(pos2(5.0, 5.0))]);
+        assert!(ring(&f), "motion after {nav:?}");
+    }
+}
+
 /// Presses `key` until focus lands on the widget drawn with `text`. False when it never does.
 fn focus_to(f: &mut Frames, key: Key, text: &str) -> bool {
     for _ in 0..16 {
@@ -781,6 +820,114 @@ fn the_search_finds_rows_in_every_section_and_says_when_nothing_matches() {
         f.l.settings_view.query.is_empty() && shows(&f, "Resolution"),
         "Clear search goes back to the section: {:?}",
         f.drawn
+    );
+}
+
+/// The rows are not offered in a Flatpak, on a phone or on a TV.
+#[test]
+fn client_command_rows_are_hidden_when_this_nightjar_does_not_offer_them() {
+    let mut f = settings_with(Settings::default());
+    f.l.settings_view.query = "command".into();
+    f.settle();
+    for row in ["Start command", "End command", "Wait until finished"] {
+        assert!(shows(&f, row), "{row}: {:?}", f.drawn);
+    }
+    f.l.client_commands = false;
+    f.settle();
+    assert!(
+        !shows(&f, "Start command")
+            && !shows(&f, "End command")
+            && !shows(&f, "Wait until finished"),
+        "{:?}",
+        f.drawn
+    );
+}
+
+#[test]
+fn command_fields_clamp_to_narrow_width_and_wait_row_requires_start_command() {
+    let mut f = settings_with(Settings::default());
+    f.l.settings_view.section = "Streaming";
+    f.settle();
+    assert!(
+        !shows(&f, "Start command")
+            && !shows(&f, "End command")
+            && !shows(&f, "Wait until finished"),
+        "Start and end commands should be folded under More at defaults: {:?}",
+        f.drawn
+    );
+
+    // Opening Streaming's More fold reveals Start/End commands while keeping Wait until finished hidden until needed.
+    let more_label = fold_words(&f).expect("More Streaming settings fold row");
+    click_text(&mut f, &more_label);
+    f.settle();
+    assert!(
+        shows(&f, "Start command") && shows(&f, "End command"),
+        "expected Start and End commands inside Streaming's More fold: {:?}",
+        f.drawn
+    );
+    assert!(
+        !shows(&f, "Wait until finished"),
+        "Wait until finished should be hidden while Start command is empty: {:?}",
+        f.drawn
+    );
+
+    // Turning Wait until finished on without a Start command keeps the row visible with its note.
+    f.l.settings.client_command_start = "   ".into();
+    f.l.settings.client_command_wait = true;
+    f.settle();
+    assert!(shows(&f, "Wait until finished"), "{:?}", f.drawn);
+    assert!(
+        shows(&f, "Not used without Start command"),
+        "expected applicability note when Start command is blank: {:?}",
+        f.drawn
+    );
+
+    // Setting a Start command makes Wait until finished apply cleanly without the unused note.
+    f.l.settings.client_command_start = "echo hi".into();
+    f.settle();
+    assert!(shows(&f, "Wait until finished"), "{:?}", f.drawn);
+    assert!(
+        !shows(&f, "Not used without Start command"),
+        "note must clear once Start command is non-empty: {:?}",
+        f.drawn
+    );
+
+    // On a narrow window, Start/End command inputs and the SteamGridDB key input stay within bounds.
+    f.size = vec2(280.0, 4000.0);
+    f.l.settings_view.page_open = true;
+    f.settle();
+    let start_rect = f
+        .ctx
+        .read_response(Id::unique("client command start"))
+        .expect("start command input")
+        .rect;
+    let end_rect = f
+        .ctx
+        .read_response(Id::unique("client command end"))
+        .expect("end command input")
+        .rect;
+    assert!(
+        start_rect.right() <= f.size.x && start_rect.width() < 280.0,
+        "Start command TextEdit overflowed narrow window: {start_rect:?}"
+    );
+    assert!(
+        end_rect.right() <= f.size.x && end_rect.width() < 280.0,
+        "End command TextEdit overflowed narrow window: {end_rect:?}"
+    );
+
+    f.size = vec2(240.0, 4000.0);
+    f.l.game_info_keys.steamgriddb = "sample-key".into();
+    f.l.settings_view.section = "Expert";
+    f.l.settings_view.page_open = true;
+    f.settle();
+    let art_rect = f
+        .ctx
+        .read_response(Id::unique("game info artwork key"))
+        .expect("SteamGridDB key input")
+        .rect;
+    assert!(
+        art_rect.right() <= f.size.x && art_rect.width() < 240.0,
+        "SteamGridDB TextEdit overflowed narrow window: {art_rect:?}"
     );
 }
 
@@ -903,6 +1050,47 @@ fn a_section_opens_from_its_entry_by_mouse_and_by_controller() {
         "{:?}",
         f.drawn
     );
+}
+
+#[test]
+fn controller_overlay_and_color_tuning_open_with_their_sections_more_row() {
+    let mut f = settings_with(Settings {
+        overlay: true,
+        ..Settings::default()
+    });
+    for (section, main, tuning) in [
+        (
+            "Controller",
+            "disable_rumble",
+            &["deadzone", "trigger_deadzone"][..],
+        ),
+        (
+            "Streaming",
+            "overlay",
+            &["overlay_position", "overlay_size", "overlay_panel_opacity"],
+        ),
+        ("Expert", "codec", &["prefer_yuv444", "sdr_10bit"]),
+    ] {
+        in_section(&mut f, section);
+        let closed = setting_keys(&f);
+        assert!(closed.contains(&main), "{section}: {closed:?}");
+        let more = fold_words(&f).expect("a More row");
+        click_text(&mut f, &more);
+        let open = &f.l.settings_view.drawn;
+        for key in tuning {
+            assert!(!closed.contains(key), "{section}: {closed:?}");
+            assert!(open.contains(&(*key, true)), "{section}: {open:?}");
+        }
+        let first = open.iter().position(|(_, folded)| *folded).unwrap();
+        assert!(
+            open[first..].iter().all(|(key, _)| !main_row(key)),
+            "{section}: {open:?}"
+        );
+    }
+    f.l.settings.hdr = true;
+    f.settle();
+    assert!(f.l.settings_view.drawn.contains(&("hdr_format", true)));
+    assert!(!setting_keys(&f).contains(&"sdr_10bit"));
 }
 
 /// Each section shows its main rows (Android's `settings_tiers.xml`), then one row that says how
@@ -1765,6 +1953,286 @@ fn a_narrow_pages_back_button_leads_to_the_list_and_links_open_the_page() {
     assert!(shows(&f, "Audio") && setting_keys(&f).is_empty());
 }
 
+fn closed_duo_settings(
+    zoom: f32,
+) -> (
+    Frames,
+    crate::ui::safe_area::SafeAreaInsets,
+    crate::ui::safe_area::Duo,
+) {
+    use crate::ui::safe_area::{Duo, MobileContext, SafeAreaInsets, set_mobile_context};
+    let mut f = fresh_settings(466.0 / zoom);
+    f.size.y = 678.0 / zoom;
+    let safe = SafeAreaInsets {
+        bottom: 34.0 / zoom,
+        right: 84.0 / zoom,
+        ..SafeAreaInsets::ZERO
+    };
+    let duo = Duo {
+        zoom,
+        ..Duo::default()
+    };
+    set_mobile_context(
+        &f.ctx,
+        MobileContext {
+            safe,
+            duo: Some(duo),
+            touch_device: true,
+            finger: true,
+            ..MobileContext::default()
+        },
+    );
+    (f, safe, duo)
+}
+
+#[test]
+fn a_closed_duo_lists_one_working_scope_picker_for_customized_settings() {
+    let (mut f, _, _) = closed_duo_settings(1.0);
+    f.l.settings.fps = 120;
+    f.settle();
+    click_customized(&mut f);
+    f.settle();
+    assert_eq!(
+        f.placed
+            .iter()
+            .filter(|(text, ..)| text == "All PCs and games")
+            .count(),
+        1
+    );
+    click_text(&mut f, "All PCs and games");
+    f.settle();
+    assert!(shows(&f, "Manage profiles"));
+}
+
+/// iPhone Duo closed: a section's page has its way back under the rail, as every other page there, not
+/// at its top, and who the settings are for beside its title. With the usual and with larger text.
+#[test]
+fn a_closed_duo_has_a_sections_way_back_under_the_rail() {
+    use crate::ui::safe_area::{nav_rail_rect, rail_back_rect};
+    for zoom in [1.0, 1.12, 1.3] {
+        let (mut f, safe, duo) = closed_duo_settings(zoom);
+        f.settle();
+        assert!(
+            f.ctx.read_response(Id::unique("back")).is_none(),
+            "the list is a destination of its own"
+        );
+        f.l.open_settings_section("Audio");
+        f.settle();
+        assert!(f.l.settings_view.page_open && !setting_keys(&f).is_empty());
+        let screen = f.ctx.content_rect();
+        let rail = nav_rail_rect(screen, safe, duo, f.l.places().len());
+        let back = f
+            .ctx
+            .read_response(Id::unique("back"))
+            .expect("the way back");
+        let place = rail_back_rect(rail, duo, 48.0);
+        assert!(
+            back.rect.contains_rect(place.shrink(0.5)) && back.rect.left() >= rail.left() - 0.5,
+            "at {zoom}: {:?}, not {place:?}",
+            back.rect
+        );
+        let title = f
+            .placed
+            .iter()
+            .find(|(text, ..)| text == "Audio")
+            .expect("the page's name");
+        assert!(
+            title.1.top() < frame::page_top(&f.ctx) + 40.0,
+            "no empty row over the name at {zoom}: {:?}",
+            title.1
+        );
+        f.click_at(place.center(), egui::PointerButton::Primary);
+        f.settle();
+        assert!(!f.l.settings_view.page_open && f.l.screen == Screen::Settings);
+        assert!(shows(&f, "Audio") && setting_keys(&f).is_empty());
+    }
+}
+
+/// An open iPhone Duo held sideways has the list left of the fold and the rows right of it, and a finger
+/// scrolls the half it is on: the other one stands still.
+#[test]
+fn an_open_duo_scrolls_the_list_and_the_rows_apart() {
+    use crate::ui::safe_area::{Duo, MobileContext, SafeAreaInsets, set_mobile_context};
+    for (zoom, rail_right) in [(1.0, true), (1.12, true), (1.12, false)] {
+        let mut f = fresh_settings(951.0 / zoom);
+        f.size.y = 669.0 / zoom;
+        let mobile = MobileContext {
+            safe: SafeAreaInsets {
+                bottom: 21.0 / zoom,
+                ..SafeAreaInsets::ZERO
+            },
+            duo: Some(Duo {
+                zoom,
+                ..Duo::default()
+            }),
+            touch_device: true,
+            finger: true,
+            ..MobileContext::default()
+        };
+        set_mobile_context(&f.ctx, mobile.with_rail_room(f.size, rail_right));
+        f.settle();
+        click_text(&mut f, "More settings");
+        f.settle();
+        let at = |f: &Frames, words: &str| {
+            let found = f.placed.iter().find(|(text, ..)| text == words);
+            found.map(|(_, rect, _)| rect.top())
+        };
+        let title = |f: &Frames| {
+            let rows = f.ctx.content_rect().center().x;
+            let found = |t: &&(String, Rect, Rect)| t.0 == "Smoothness" && t.1.left() > rows;
+            f.placed.iter().find(found).map(|(_, rect, _)| rect.top())
+        };
+        // Gives where the list was with the finger still down.
+        let drag_or_flick = |f: &mut Frames, x: f32, by: f32, flick: bool| {
+            let from = Pos2::new(x, f.size.y * 0.6);
+            let touch = |phase, pos| egui::Event::Touch {
+                device_id: egui::TouchDeviceId(1),
+                id: egui::TouchId(1),
+                phase,
+                pos,
+                force: None,
+            };
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            // The previous click ended at another position. Move without dragging first.
+            f.frame(vec![egui::Event::PointerMoved(from)]);
+            f.frame(vec![
+                touch(egui::TouchPhase::Start, from),
+                egui::Event::PointerMoved(from),
+                button(from, true),
+            ]);
+            for step in 1..=10 {
+                if flick {
+                    f.time -= 0.04;
+                }
+                let to = from + vec2(0.0, by * step as f32 / 10.0);
+                f.frame(vec![
+                    touch(egui::TouchPhase::Move, to),
+                    egui::Event::PointerMoved(to),
+                ]);
+            }
+            // Lift immediately for a flick, otherwise hold still before releasing.
+            if flick {
+                f.time -= 0.04;
+                let end = from + vec2(0.0, by);
+                f.frame(vec![
+                    touch(egui::TouchPhase::End, end),
+                    button(end, false),
+                    egui::Event::PointerGone,
+                ]);
+                return at(f, "Controller");
+            }
+            for _ in 0..20 {
+                f.frame(Vec::new());
+            }
+            let held = at(f, "Controller");
+            let end = from + vec2(0.0, by);
+            f.frame(vec![
+                touch(egui::TouchPhase::End, end),
+                button(end, false),
+                egui::Event::PointerGone,
+            ]);
+            // What was pulled past its end is back.
+            for _ in 0..40 {
+                f.frame(Vec::new());
+            }
+            held
+        };
+        let drag = |f: &mut Frames, x, by| drag_or_flick(f, x, by, false);
+        let (left, right) = (f.size.x * 0.25, f.size.x * 0.65);
+        // egui's areas follow a finger from the second touch on: the first one names the touch screen.
+        drag(&mut f, right, 0.0);
+        let (list, rows) = (at(&f, "Controller"), title(&f));
+        assert!(list.is_some() && rows.is_some(), "{:?}", f.drawn);
+        // With the rows at their top only the list passes beneath the bar, which then needs a ground there.
+        let ground = |f: &Frames| {
+            let (canvas, end) = (frame::canvas(&f.ctx), frame::bar_end(&f.ctx));
+            f.shapes.iter().rposition(|c| {
+                matches!(&c.shape, egui::Shape::Rect(r) if r.fill == canvas
+                    && r.rect.top() <= 0.0
+                    && (r.rect.bottom() - end).abs() < 0.5
+                    && r.rect.x_range().contains(left)
+                    && r.rect.right() < right)
+            })
+        };
+        let entry = |f: &Frames| {
+            f.shapes.iter().rposition(
+                |c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == "Controller"),
+            )
+        };
+        assert!(ground(&f).is_none(), "nothing to cover yet at {zoom}");
+        drag(&mut f, left, -60.0);
+        assert!(at(&f, "Controller") < list && title(&f) == rows);
+        assert!(
+            ground(&f).is_some() && ground(&f) > entry(&f),
+            "the bar covers the list at {zoom}"
+        );
+        drag(&mut f, left, 60.0);
+        assert_eq!(at(&f, "Controller"), list, "back at {zoom}");
+        drag(&mut f, right, -60.0);
+        assert_eq!(at(&f, "Controller"), list, "the list stays at {zoom}");
+        let moved = title(&f);
+        assert!(
+            moved < rows,
+            "the rows scroll at {zoom}: {rows:?} {moved:?}"
+        );
+        drag(&mut f, left, -60.0);
+        assert!(at(&f, "Controller") < list, "the list scrolls at {zoom}");
+        assert_eq!(title(&f), moved, "the rows stay at {zoom}");
+        // Its last entry comes clear of the window's end, and what is under the finger still opens.
+        for _ in 0..8 {
+            drag(&mut f, left, -200.0);
+        }
+        let last = at(&f, "Expert").expect("the last section");
+        assert!(last < f.size.y - 40.0 / zoom, "at {zoom}: {last}");
+        assert_eq!(title(&f), moved, "still, at the list's end");
+        // The rows pulled past their top take nothing along either.
+        let list = at(&f, "Controller");
+        let held = drag(&mut f, right, 400.0);
+        assert!(f.l.page_scrolled < 1.0, "at {zoom}");
+        assert_eq!(
+            held, list,
+            "the list stays while the page is pulled at {zoom}"
+        );
+        assert_eq!(at(&f, "Controller"), list, "at {zoom}");
+        click_text(&mut f, "Expert");
+        assert_eq!(f.l.settings_view.section, "Expert");
+        f.settle();
+        let before = f.l.settings_view.section;
+        let released = drag_or_flick(&mut f, left, 35.0, true);
+        f.time -= 0.04;
+        f.frame(Vec::new());
+        let next = at(&f, "Controller");
+        assert!(
+            next > released,
+            "list coasts at {zoom}: {released:?} to {next:?}"
+        );
+        let target = f
+            .placed
+            .iter()
+            .find(|(name, rect, _)| {
+                SETTINGS_SECTIONS.contains(&name.as_str())
+                    && name != before
+                    && rect.center().x < f.size.x / 2.0
+                    && (0.35..0.65).contains(&(rect.center().y / f.size.y))
+            })
+            .expect("visible section in the middle of the side list")
+            .0
+            .clone();
+        click_text(&mut f, &target);
+        assert_eq!(f.l.settings_view.section, before, "first tap stops motion");
+        let stopped = at(&f, &target);
+        f.settle();
+        assert_eq!(at(&f, &target), stopped, "the list stopped at {zoom}");
+        click_text(&mut f, &target);
+        assert_eq!(f.l.settings_view.section, target, "at {zoom}, {stopped:?}");
+    }
+}
+
 /// On a TV (`Launcher::tv`, the webOS app) Settings leaves out what only the desktop app does with
 /// a stream: Debug has no entry, Display & image keeps only the PC's display, Mouse &
 /// keyboard what a TV stream follows, and a section the TV keeps draws its rows without the
@@ -1896,6 +2364,125 @@ fn the_search_on_a_tv_finds_no_setting_the_tv_ignores() {
             assert!(setting_keys(&f).contains(&key), "{words} on a TV: {tv}");
         }
     }
+}
+
+/// Font size in actual display pixels of the preview the player sees.
+fn micro_preview_pixels(f: &Frames) -> f32 {
+    fn sample(shape: &egui::Shape) -> Option<f32> {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(sample),
+            egui::Shape::Text(t) if t.galley.text() == "120 · 8ms · 0%" => {
+                Some(t.galley.job.sections[0].format.font_id.size)
+            }
+            _ => None,
+        }
+    }
+    f.shapes
+        .iter()
+        .find_map(|s| sample(&s.shape))
+        .expect("Micro preview")
+        * f.ctx.pixels_per_point()
+}
+
+fn preview_frame() -> Frames {
+    let mut f = settings_with(Settings {
+        overlay: true,
+        overlay_mode: crate::config::OverlayMode::Micro,
+        ..Settings::default()
+    });
+    f.monitor = Some(vec2(3840.0, 2160.0));
+    f.window = f.monitor;
+    f.settle();
+    f
+}
+
+fn open_preview_profile(f: &mut Frames, saved: Overrides) {
+    let profile = f.l.profiles.create("Desk", saved).unwrap();
+    f.l.inherited_settings = f.l.settings.clone();
+    f.l.edit_overrides =
+        f.l.profiles
+            .entries
+            .iter()
+            .find(|p| p.id == profile)
+            .unwrap()
+            .settings
+            .clone();
+    f.l.edit_settings = f.l.edit_overrides.apply(&f.l.inherited_settings);
+    f.l.go(Screen::ProfileSettings(profile));
+}
+
+#[test]
+fn overlay_preview_follows_global_zoom_keys_in_every_scope() {
+    for scope in ["main", "PC", "game", "profile"] {
+        let mut f = preview_frame();
+        let pc = f.hosts.list[0].id;
+        match scope {
+            "main" => {}
+            "PC" => f.l.open_host_settings(pc, &f.hosts.list[0]),
+            "game" => f.l.open_app_settings(pc, &f.hosts.list[0], game(7)),
+            _ => open_preview_profile(&mut f, Overrides::default()),
+        }
+        f.settle();
+        in_section(&mut f, "Streaming");
+        assert!((micro_preview_pixels(&f) - 18.0).abs() < 0.01, "{scope}");
+        for (key, zoom, pixels) in [
+            (Key::Equals, 250, 22.5),
+            (Key::Minus, 200, 18.0),
+            (Key::Equals, 250, 22.5),
+            (Key::Num0, 0, 18.0),
+        ] {
+            f.press_with(key, egui::Modifiers::COMMAND);
+            assert_eq!(f.l.settings.ui_zoom, zoom);
+            let actual = micro_preview_pixels(&f);
+            assert!(
+                (actual - pixels).abs() < 0.01,
+                "{scope} {key:?}: {actual} vs {pixels}"
+            );
+        }
+    }
+}
+
+#[test]
+fn overlay_preview_uses_global_zoom_even_with_a_saved_profile_override() {
+    let mut f = preview_frame();
+    let saved: Overrides = serde_json::from_value(serde_json::json!({"ui_zoom": 250})).unwrap();
+    open_preview_profile(&mut f, saved);
+    f.settle();
+    in_section(&mut f, "Streaming");
+    assert_eq!(f.l.edit_settings.ui_zoom, 250);
+    assert_eq!(f.l.settings.ui_zoom, 0);
+    let actual = micro_preview_pixels(&f);
+    assert!(
+        (actual - 18.0).abs() < 0.01,
+        "saved profile: {actual} vs 18"
+    );
+}
+
+#[test]
+fn overlay_preview_follows_the_mode_and_stays_out_of_hidden_rows() {
+    use crate::config::OverlayMode;
+    let mut f = fresh_settings(1280.0);
+    f.l.settings_view.section = "Streaming";
+    f.l.settings.overlay = false;
+    f.settle();
+    assert!(!shows(&f, "Overlay preview"));
+    f.l.settings.overlay = true;
+    for (mode, sample) in [
+        (OverlayMode::Compact, "119.9 fps · 8 ms RTT · 0.0% loss"),
+        (OverlayMode::Micro, "120 · 8ms · 0%"),
+        (OverlayMode::Statistics, "119.9 shown · 120.0 received"),
+        (OverlayMode::Debug, "9.5 ms present to send, 2.4 ms encode"),
+    ] {
+        f.l.settings.overlay_mode = mode;
+        f.settle();
+        assert!(
+            shows(&f, "Overlay preview") && shows(&f, sample),
+            "{mode:?}"
+        );
+    }
+    f.l.settings_view.query = "mouse".into();
+    f.settle();
+    assert!(!shows(&f, "Overlay preview"));
 }
 
 /// An LG TV's app draws one overlay, Statistics: the row offers that one, and names it whatever

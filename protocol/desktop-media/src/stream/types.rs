@@ -29,6 +29,8 @@ pub use nightjar_desktop_config::stream_types::Display;
 #[derive(Clone)]
 pub struct LaunchPlan {
     pub host_id: u64,
+    /// The profile used for this launch, including a split side's choice. Keep it across reconnects.
+    pub profile_id: Option<u64>,
     pub record: HostRecord,
     /// What this device calls the PC: the name chosen here, else the PC's own.
     pub host_name: String,
@@ -139,6 +141,10 @@ pub struct LaunchPlan {
     /// An automatic reconnect's starting point for automatic quality: the step it had reached,
     /// below the stream's own mode it may climb back to.
     pub resume_quality: Option<Reconfigure>,
+    /// The desktop-only start and end commands for this stream, shared across reconnects and
+    /// automatic retries of the same start, and across split screen sides with the same layer
+    /// and text.
+    pub client_commands: Arc<crate::client_commands::ClientCommandSide>,
 }
 
 /// What the Control Center says under a bitrate the player set ([`Streaming::start_bitrate`]).
@@ -158,6 +164,23 @@ pub enum AudioOnly {
 }
 
 impl LaunchPlan {
+    /// Turn off native decoding for the next start. Both kinds of reconnect clone this plan.
+    /// Keep the choice out of MenuSettings so it cannot override another game's decoder.
+    pub fn turn_off_native(
+        &mut self,
+        live: &mut Settings,
+        pc: Option<&mut HostRecord>,
+        profiles: &mut crate::config::Profiles,
+        main: &mut Settings,
+    ) -> Option<crate::config::DecoderOverrideFile> {
+        let profile = self
+            .profile_id
+            .and_then(|id| profiles.entries.iter_mut().find(|p| p.id == id));
+        live.native_decoding = crate::config::NativeDecoding::Off;
+        self.settings.native_decoding = live.native_decoding;
+        crate::config::turn_off_native((&self.app.uuid, self.app.id), pc, profile, main)
+    }
+
     /// Turn an ordinary resume into the one simpler playback attempt for this stream.
     /// Never change a saved choice, the requested codec, or a bitrate set in the menu.
     pub fn recover_video(mut self, restore_trial: impl FnOnce(&mut Self) -> bool) -> Option<Self> {
@@ -191,7 +214,7 @@ impl LaunchPlan {
         settings.hdr = false;
         settings.sdr_10bit = false;
         settings.prefer_yuv444 = false;
-        settings.native_decoders = false;
+        settings.native_decoding = crate::config::NativeDecoding::Off;
         settings.vrr = false;
         settings.frame_generation = FrameGeneration::Off;
         settings.frame_warp = false;
@@ -424,28 +447,17 @@ impl Exit {
     }
 }
 
-/// The overlay's text, all three modes kept up to date so a mode change shows at once.
+/// The last statistics tick. Translated Debug rows are built only while visible.
 #[derive(Default, Clone)]
 pub struct Overlay {
     /// Debug: every line.
-    pub lines: Vec<(String, String)>,
+    pub lines: Vec<nightjar_desktop_config::performance::Reading>,
     pub statistics: Vec<(String, String)>,
     pub compact: overlay::Compact,
     /// Micro: the Compact line's numbers without their labels.
     pub micro: overlay::Compact,
     /// The host's lowered-bitrate notice, under the Compact line.
     pub notice: Option<String>,
-}
-
-impl Overlay {
-    /// The lines `mode` shows; Compact has its own line instead.
-    pub fn lines(&self, mode: OverlayMode) -> &[(String, String)] {
-        match mode {
-            OverlayMode::Debug => &self.lines,
-            OverlayMode::Statistics => &self.statistics,
-            OverlayMode::Compact | OverlayMode::Micro => &[],
-        }
-    }
 }
 
 /// How the shortcut sheet was opened, which is where Escape or B goes from it.

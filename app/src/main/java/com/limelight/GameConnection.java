@@ -67,6 +67,8 @@ final class GameConnection {
     // and a second screen can end while the first streams on.
     private static final Set<GameConnection> videoActive = Collections.newSetFromMap(new WeakHashMap<>());
     private final Game game;
+    private final String wakeRelayToken = com.limelight.computers.WakeRelayHost.newStreamToken();
+    private boolean wakeRelayStreaming;
     AlertDialog launchConfirmationDialog;
     private boolean streamNetworkLost;
     private volatile Boolean androidTv;
@@ -231,6 +233,8 @@ final class GameConnection {
 
     void noteVideoDisplay(Display display, boolean removed) {
         game.videoDisplayOff = removed || !display.isValid() || display.getState() != Display.STATE_ON;
+        AndroidAudioRenderer audio = game.audioRenderer;
+        if (audio != null) audio.noteVideoMode(game.videoDisplayOff ? 0 : display.getMode().getModeId());
         game.stagedExit.onDisplayChanged(SystemClock.uptimeMillis());
     }
 
@@ -405,8 +409,22 @@ final class GameConnection {
         com.limelight.tips.StreamTips.failed(failed);
     }
 
+    private void wakeRelayStreaming(boolean active) {
+        if (wakeRelayStreaming == active) return;
+        wakeRelayStreaming = active;
+        com.limelight.computers.WakeRelayHost.noteStreaming(game, wakeRelayToken, active);
+    }
+
     void stopConnection() {
+        com.limelight.ui.UiSoundscape.releaseForStream(game);
+        wakeRelayStreaming(false);
         game.background.stopping();
+        if (game.attemptedConnection && game.decoderRenderer != null
+                && game.videoOutput.keepsLayerOverVideo()) {
+            // Stop feeding the decoder before the layer over the video goes, so a TV whose
+            // firmware has the compositor fault never reconfigures composition under new frames.
+            game.decoderRenderer.prepareForStop();
+        }
         if (game.conn != null) {
             ComputerDetails details = game.conn.getHostDetails();
             if (details != null && details.uuid != null) {
@@ -723,13 +741,14 @@ final class GameConnection {
                 String warning = com.limelight.nvstream.http.LaunchWarning.text(
                         warningCode, game.conn.getLaunchWarningMessage(),
                         game.getString(R.string.launch_warning_virtual_display_unavailable),
-                        game.getString(R.string.launch_warning_virtual_display_disabled_by_client));
+                        game.getString(R.string.launch_warning_virtual_display_disabled_by_client),
+                        game.getString(R.string.launch_warning_split_controllers));
                 if (warning != null) {
-                    boolean known = com.limelight.nvstream.http.LaunchWarning.VIRTUAL_DISPLAY_UNAVAILABLE.equals(warningCode)
-                            || com.limelight.nvstream.http.LaunchWarning.VIRTUAL_DISPLAY_DISABLED_BY_CLIENT.equals(warningCode);
-                    boolean always = com.limelight.nvstream.http.LaunchWarning.always(warningCode);
-                    if (always || known && !game.prefConfig.disableWarnings) game.messages.alert(warning, Toast.LENGTH_LONG);
-                    else game.messages.note(warning);
+                    if (com.limelight.nvstream.http.LaunchWarning.alert(warningCode, game.prefConfig.disableWarnings)) {
+                        game.messages.alert(warning, Toast.LENGTH_LONG);
+                    } else {
+                        game.messages.note(warning);
+                    }
                 }
             }
             if (game.app.getRole() != NvApp.Role.INPUT_ONLY && !game.app.isControlAction()) {
@@ -779,7 +798,13 @@ final class GameConnection {
                 game.bitrateHandler.postDelayed(game.showStreamMenuHint, 1500);
             }
         });
+        // The saved PC key and display name belong to this device. Only the live host
+        // knows whether this stream may publish a game shortcut or TV card.
+        if (game.conn == null) return;
+        ComputerDetails live = game.conn.getHostDetails();
         ComputerDetails computer = new ComputerDetails();
+        computer.pairState = live.pairState;
+        computer.permission = live.permission;
         computer.name = game.pcName;
         computer.uuid = game.getIntent().getStringExtra(Game.EXTRA_PC_UUID);
         ShortcutHelper shortcutHelper = new ShortcutHelper(game);
@@ -852,14 +877,16 @@ final class GameConnection {
             Renderers renderers = renderers(game.app.isSmallStreamInputOnly(), game.prefConfig.muteAudio,
                     game.decoderRenderer, game, game.prefConfig.enableAudioFx,
                     game.prefConfig.usbDualSenseHaptics ? game.controllerHandler.headphoneAudioSink() : null,
-                    game.prefConfig.audioOutputDevice, game.prefConfig.soundAsMedia);
+                    game.prefConfig.audioOutputDevice, game.prefConfig.soundAsMedia, game.prefConfig.soundBufferMs);
             AndroidAudioRenderer androidAudio = renderers.audio instanceof AndroidAudioRenderer
                     ? (AndroidAudioRenderer) renderers.audio : null;
             if (androidAudio != null) {
+                androidAudio.noteVideoMode(game.videoOutput.getVideoDisplay().getMode().getModeId());
                 androidAudio.setLocalVolume(game.localStreamVolumePct / 100f);
                 androidAudio.setLocalMuted(game.localStreamMuted);
             }
             game.audioRenderer = androidAudio;
+            wakeRelayStreaming(true);
             game.conn.start(renderers.audio, renderers.video, game);
         }
     }
@@ -872,15 +899,23 @@ final class GameConnection {
 
     static Renderers renderers(boolean inputOnly, boolean muteAudio, VideoDecoderRenderer decoder,
             Context context, boolean audioFx, AndroidAudioRenderer.HeadphoneSink headphones) {
-        return renderers(inputOnly, muteAudio, decoder, context, audioFx, headphones, "auto", false);
+        return renderers(inputOnly, muteAudio, decoder, context, audioFx, headphones, "auto", false, 0);
     }
 
     static Renderers renderers(boolean inputOnly, boolean muteAudio, VideoDecoderRenderer decoder,
             Context context, boolean audioFx, AndroidAudioRenderer.HeadphoneSink headphones, String audioOutputDevice,
             boolean soundAsMedia) {
+        return renderers(inputOnly, muteAudio, decoder, context, audioFx, headphones, audioOutputDevice,
+                soundAsMedia, 0);
+    }
+
+    static Renderers renderers(boolean inputOnly, boolean muteAudio, VideoDecoderRenderer decoder,
+            Context context, boolean audioFx, AndroidAudioRenderer.HeadphoneSink headphones, String audioOutputDevice,
+            boolean soundAsMedia, int soundBufferMs) {
         if (inputOnly) return new Renderers(new SilentAudioRenderer(), new DiscardingDecoderRenderer());
         if (muteAudio) return new Renderers(new SilentAudioRenderer(), decoder);
-        return new Renderers(new AndroidAudioRenderer(context, audioFx, headphones, audioOutputDevice, soundAsMedia), decoder);
+        return new Renderers(new AndroidAudioRenderer(context, audioFx, headphones, audioOutputDevice, soundAsMedia,
+                soundBufferMs), decoder);
     }
 
     void configureVideoSurface(Surface surface) {

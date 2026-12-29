@@ -753,7 +753,7 @@ impl Streaming {
             || (probe
                 && self.pacer.mode == PacingMode::HostTimes
                 && self.keeper_on
-                && self.keeper_repeats);
+                && self.repeats.by_stream());
         if holds {
             // SAFETY: a live renderer.
             self.direct_motion.presenting(Some(
@@ -1214,7 +1214,7 @@ impl Streaming {
     /// The pictures the compositor answered for since the last look: the doctor's display time runs
     /// to the glass, and the next held picture's turn counts from there.
     #[cfg(target_os = "linux")]
-    fn take_glass_answers(&mut self) {
+    pub(super) fn take_glass_answers(&mut self) {
         self.glass
             .set_refresh_us(self.plan.display.refresh_interval_us());
         let refresh_us = refresh_period_us(self.active_refresh_hz());
@@ -1269,6 +1269,7 @@ impl Streaming {
         {
             return false;
         }
+        self.follow_pointer_with_sprite(renderer);
         // The planes gave up, or a color LUT took the pictures from them: the renderer shows them.
         if self.reported_on_planes != self.kms_usable() {
             self.send_display_caps(renderer);
@@ -1594,16 +1595,6 @@ impl Streaming {
             self.hold_for_turn_lending(renderer, window);
         }
         let draw_begin_us = session::now_us();
-        // Frame Warp's shift for the picture, predicted forward to mid-scanout (half a refresh,
-        // capped at 8 ms) so right-stick and gyro turns align with photons on screen.
-        let refresh_hz = self.active_refresh_hz();
-        if let Some(warp) = self.frame_warp.as_mut() {
-            if let Some(p) = &picture {
-                warp.picture(p.decoded.number, p.decoded.ready_us);
-            }
-            warp.set_refresh_hz(refresh_hz);
-            self.texture.warp = warp.draw();
-        }
         if self.kms_engaged() != kms_was_engaged {
             // Re-apply full capture state (not just `sync_cursor_mode`) so ending or re-entering
             // automatic mouse mode updates relative mouse mode, hides/shows SDL's cursor, and
@@ -1612,6 +1603,17 @@ impl Streaming {
         }
         let had_redraw = std::mem::replace(&mut self.needs_redraw, false);
         self.monitor.redraw = had_redraw;
+        // Latch the held picture's input after display setup and all pacing waits.
+        let display = self.active_display();
+        if let Some(warp) = self.frame_warp.as_mut() {
+            if let Some(p) = &picture {
+                warp.picture(p.decoded.number, p.decoded.ready_us);
+            }
+            warp.set_refresh_hz(display.refresh_hz);
+            // SAFETY: the live renderer's window on the presenting thread.
+            unsafe { warp.set_display(window, display.refresh_reported) };
+            self.texture.warp = warp.draw();
+        }
         let (flipped, by_kms) = match self.kms_flip(window, &mut draw_overlay, has_picture) {
             Some(flipped) => {
                 if scanned_out && let Some(p) = &mut picture {
@@ -1698,13 +1700,14 @@ impl Streaming {
             }
         }
         // Every present starts a scan on a display that refreshes on present.
-        if let Some(keeper) = self
-            .keeper
-            .as_mut()
-            .filter(|_| self.keeper_on && !flipped.refused)
+        let failed = flipped.refused || flipped.present_failed;
+        if let Some(keeper) = (self.keeper.as_mut()).filter(|_| self.keeper_on && (!failed || kept))
         {
             match &picture {
-                Some(p) => keeper.picture(flipped.issued_us, p.decoded.rtp),
+                _ if failed => keeper.redrawn(flipped.returned_us),
+                Some(p) => {
+                    keeper.picture(flipped.issued_us, (p.decoded.number, p.decoded.rtp));
+                }
                 None if kept => keeper.repeated(flipped.issued_us),
                 None => keeper.redrawn(flipped.issued_us),
             }
@@ -1756,11 +1759,15 @@ impl Streaming {
         #[cfg(target_os = "linux")]
         {
             if for_rhythm && !for_pointer {
-                self.even_refresh.count += 1;
                 self.even_refresh.repeat(flipped.issued_us);
             }
-            if let Some(p) = &picture {
-                (self.even_refresh).picture(p.present_us, self.floor_us());
+            if let Some(p) = &picture
+                && !flipped.refused
+                && !flipped.present_failed
+            {
+                let stamp = (p.decoded.number, p.decoded.rtp);
+                self.even_refresh
+                    .picture(stamp, p.present_us, self.floor_us());
             }
         }
         // A redraw for the menu or the overlay leaves a kept picture to be shown and counted.

@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">全色度</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">使用滑鼠或右搖桿轉動視角時即時位移最新影格，提供即時的視覺反應。需要電腦支援（Dolby Vision 螢幕使用 HDR10）。</string>
+    <string name="summary_frame_warp">讓轉動視角的反應更快。在 PC 的下一張影格到達前，畫面會隨滑鼠或搖桿移動。Rubylight 會先學習每款遊戲，因此玩一會兒後才會開始生效。可能取代放大功能。需要相容的 PC。</string>
     <string name="title_motion_cover">平滑銜接遺失的影格</string>
-    <string name="summary_motion_cover">遺失影格時，最後一個影格會繼續隨視角移動，而不會停住。人物維持原本的姿勢，畫面邊緣可能變模糊。需要電腦支援。</string>
+    <string name="summary_motion_cover">適用於較弱的 Wi-Fi 或行動網路連線。遺失影格時，畫面會繼續隨視角移動，而不會停住。邊緣可能變模糊。連線穩定時沒有任何作用。需要相容的 PC。</string>
     <string name="motion_cover_unavailable">此串流已關閉「平滑銜接遺失的影格」：%1$s</string>
     <string name="motion_cover_replaces_upscaling">「平滑銜接遺失的影格」繪製畫面時不進行放大。</string>
     <string name="frame_warp_overlay_mouse">Frame Warp：已鎖定 %1$s px/計數，延遲 %2$s ms，平移 %3$s px（峰值 %4$s）</string>
@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">控制器</string>
     <string name="title_checkbox_vibrate_fallback">以裝置震動代替控制器震動</string>
     <string name="summary_checkbox_vibrate_fallback">當控制器沒有震動馬達時，以此裝置的震動代替玩家 1 的控制器震動。</string>
+    <string name="title_checkbox_vibrate_always">一律讓此裝置震動</string>
+    <string name="summary_checkbox_vibrate_always">即使控制器震動，此裝置也會同步回應玩家 1 的震動。控制器馬達震動微弱或損壞時可開啟。</string>
     <string name="title_seekbar_vibrate_fallback_strength">裝置震動強度</string>
     <string name="summary_seekbar_vibrate_fallback_strength">裝置替代震動的強度。</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
@@ -357,7 +359,7 @@
     <string name="upscaling_sharpness_value">%1$d%%</string>
     <string name="upscaling_direct">關閉 (直接輸出)</string>
     <string name="title_vulkan_render">透過 Vulkan 算繪</string>
-    <string name="summary_vulkan_render">使用 Vulkan，以搭配相容的影格生成覆蓋層或試用前置緩衝區。會停用升頻，並可能增加延遲。</string>
+    <string name="summary_vulkan_render">使用 Vulkan，以搭配相容的影格生成覆蓋層，或使用「直接輸出到螢幕」中的「最快，可能撕裂」。會停用升頻，並可能增加延遲。</string>
     <string name="vulkan_render_fallback">未使用 Vulkan 算繪。%1$s</string>
     <string name="vulkan_reason_pyrowave">PyroWave 視訊不使用此功能。</string>
     <string name="vulkan_reason_api">需要 Android 10 以上版本。</string>
@@ -507,6 +509,7 @@
     <string name="summary_hdr_shield_firmware_update">更新 NVIDIA SHIELD Android TV 上的韌體以啟用 HDR</string>
     <string name="full_range_vulkan_switched">解碼器不支援完整色彩範圍，已切換到 Vulkan 以維持正確的黑階。</string>
     <string name="full_range_vulkan_unavailable">這部裝置無法顯示完整色彩範圍，因此暗部看起來可能不同。</string>
+    <string name="launch_warning_split_controllers">若要使用兩個控制器，請在 Nightjar 的控制器設定中選擇「獨立玩家」，然後在各款遊戲中選擇不同的控制器。</string>
     <string name="launch_warning_virtual_display_unavailable">電腦的虛擬顯示器無法使用，因此這次串流會顯示其實體顯示器的畫面。</string>
     <string name="launch_warning_virtual_display_disabled_by_client">此裝置要求使用電腦本身的顯示器，因此串流不使用虛擬顯示器。</string>
     <string name="frame_warp_update_host">Frame Warp 已關閉：需要最新版本的 Nightjar 與電腦上的串流應用程式。</string>
@@ -551,7 +554,7 @@
     <string name="wake_relay_unreachable">Nightjar 無法連線到喚醒中繼裝置（%1$s）。請確認它已開機並連上網路，然後再試一次。</string>
     <string name="wake_relay_elsewhere">喚醒中繼裝置（%1$s）與 %2$s 不在同一個網路中，因此無法喚醒它。</string>
     <string name="wake_relay_network">Nightjar 無法在此網路上建立連線。請檢查你的網際網路連線，然後再試一次。</string>
-    <string name="wake_relay_none">目前還無法從家用網路外喚醒 %1$s。若要從外部喚醒它，請在家中一台持續開機的電腦上開啟 Nightjar，並在「設定 › 串流」中開啟「遠端喚醒中繼」。</string>
+    <string name="wake_relay_none">目前還無法從家用網路外喚醒 %1$s。若要從外部喚醒它，請在家中一台持續開機的電腦或 Android TV 上開啟 Nightjar，並在「設定 › 串流」中開啟「遠端喚醒中繼」。</string>
     <string name="settings_section_controller">控制器</string>
     <string name="controller_editor_summary">搖桿、扳機、震動、體感與按鍵</string>
     <string name="controller_settings_menu">控制器設定</string>
@@ -716,10 +719,8 @@
     <string name="decoder_cpu_warmup_balanced">平衡</string>
     <string name="decoder_cpu_warmup_strong">強</string>
     <string name="decoder_cpu_warmup_sustained">持續（耗電量高）</string>
-    <string name="title_vulkan_front_buffer">Vulkan 前置緩衝區</string>
-    <string name="summary_vulkan_front_buffer">在「低延遲」與「超低延遲」下，PyroWave 或「透過 Vulkan 算繪」可直接繪製到目前顯示的影像上。如果畫面撕裂或使用影格生成覆蓋層，請關閉此選項。</string>
     <string name="vulkan_front_buffer_unavailable">本次串流中 Nightjar 正在使用標準視訊輸出。</string>
-    <string name="vulkan_front_buffer_compression_unconfirmed">GPU 驅動程式仍啟用影格緩衝區壓縮。若出現撕裂線般的畫面異常，請關閉「Vulkan 前置緩衝區」。</string>
+    <string name="vulkan_front_buffer_compression_unconfirmed">GPU 驅動程式仍啟用影格緩衝區壓縮。若撕裂線處出現畫面異常，請將「直接輸出到螢幕」設為「開啟」。</string>
     <string name="title_phase_lock">顯示相位鎖定</string>
     <string name="summary_phase_lock">向相容的電腦回報螢幕更新時序，讓畫面在掃描輸出前及時送達，降低延遲與卡頓。除非螢幕更新時序不穩定，否則請保持開啟。</string>
     <string name="title_wifi_keepawake">保持 Wi-Fi 喚醒</string>
@@ -1153,7 +1154,7 @@
     <string name="conn_metered_bitrate">因此這裡的位元速率較低。可在設定的「%1$s」中變更。</string>
     <string name="pacing_ultra">超低延遲</string>
     <string name="title_frame_generation">在此裝置上生成影格</string>
-    <string name="summary_frame_generation">用預測的影格填補螢幕空閒的更新：60 fps 在 120 Hz 螢幕上更流暢，不增加延遲。快速場景可能出現小瑕疵，並會消耗更多圖形效能和電量。「自動」會選用最快的動態偵測方式。「低延遲」下不使用。</string>
+    <string name="summary_frame_generation">當螢幕更新率比串流快的影格率時，例如在 120 Hz 螢幕上播放 60 fps，它能讓動作更流暢。它不會讓操作反應更快。 開啟 Frame Warp 時，你自己的轉動由 Frame Warp 平滑處理。其他鏡頭移動，例如橫移或過場動畫，可能看起來不那麼流暢。快速場景可能出現小瑕疵，而且會消耗更多電量。需要「平衡」影格節奏，這可能會增加一點延遲。</string>
     <string name="frame_generation_unavailable">此串流已關閉影格生成：%1$s</string>
     <string name="frame_generation_reason_slow">圖形晶片處理耗時過長</string>
     <string name="frame_generation_reason_search">此圖形晶片上沒有可用的動態搜尋</string>
@@ -1182,4 +1183,13 @@
     <string name="ws_access_full">完整存取權</string>
     <string name="ws_access_allow">允許</string>
     <string name="ws_access_confirm">允許這部電腦上的「工作」使用「%1$s」嗎？</string>
+    <string name="title_direct_to_screen">直接輸出到螢幕</string>
+    <string name="direct_to_screen_on">開啟（推薦）</string>
+    <string name="direct_to_screen_fastest">最快，可能撕裂</string>
+    <string name="summary_direct_to_screen">PyroWave 會把每個畫面直接交給螢幕，而不放入 Android 的佇列。「最快，可能撕裂」會在「低延遲」與「超低延遲」下直接繪製到顯示中的影像；H.264、HEVC 和 AV1 需要為此開啟「透過 Vulkan 算繪」。如果影格生成覆蓋層無法使用，請選擇「關閉」。</string>
+    <string name="title_checkbox_wake_relay">遠端喚醒中繼</string>
+    <string name="summary_checkbox_wake_relay">讓已配對的遠端裝置透過這台電視喚醒同一區域網路中睡眠的電腦，無需設定連接埠轉送。在背景執行並顯示靜音通知，串流期間暫停。在電腦上也請開啟「遠端喚醒中繼」和「透過網際網路遊玩」，並為這台電視允許「主機控制」。</string>
+    <string name="wake_relay_host_running">正在背景執行。</string>
+    <string name="wake_relay_host_paused">串流期間已暫停。</string>
+    <string name="wake_relay_host_turn_off">關閉</string>
 </resources>

@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">Full chroma</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">Shifts the latest frame during mouse or right-stick camera turns for instant visual response. Requires PC support (uses HDR10 on Dolby Vision screens).</string>
+    <string name="summary_frame_warp">Makes camera turns feel quicker. The picture moves with your mouse or stick before the PC’s next frame arrives. Rubylight learns each game first, so it starts working after a little play. May replace upscaling. Needs a compatible PC.</string>
     <string name="title_motion_cover">Smooth over lost frames</string>
-    <string name="summary_motion_cover">When frames are lost, the last one keeps moving with the camera instead of freezing. Characters hold their pose and the edges may blur. Requires PC support.</string>
+    <string name="summary_motion_cover">For weak Wi-Fi or mobile connections. When a frame is lost, the picture keeps moving with the camera instead of freezing. Edges may blur. Does nothing on a clean connection. Needs a compatible PC.</string>
     <string name="motion_cover_unavailable">Smooth over lost frames is off for this stream: %1$s</string>
     <string name="motion_cover_replaces_upscaling">Smooth over lost frames draws the picture without upscaling.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: locked %1$s px/count, lag %2$s ms, shift %3$s px (peak %4$s)</string>
@@ -178,6 +178,8 @@
     <string name="category_gamepad_settings">Controllers</string>
     <string name="title_checkbox_vibrate_fallback">Vibrate device for rumble</string>
     <string name="summary_checkbox_vibrate_fallback">Vibrate this device for Player 1 rumble when the controller has no rumble motors.</string>
+    <string name="title_checkbox_vibrate_always">Always vibrate this device</string>
+    <string name="summary_checkbox_vibrate_always">Feel Player 1 rumble here even when the controller vibrates. Turn this on if the controller’s motors are weak or broken.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Device vibration strength</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Intensity of device rumble fallback.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
@@ -492,7 +494,7 @@
     <string name="upscaling_sharpness_value">%1$d%%</string>
     <string name="upscaling_direct">Off (direct output)</string>
     <string name="title_vulkan_render">Render through Vulkan</string>
-    <string name="summary_vulkan_render">Use Vulkan for compatible frame-generation overlays or to try the front buffer. It disables upscaling and can add latency.</string>
+    <string name="summary_vulkan_render">Use Vulkan for compatible frame-generation overlays or for “Fastest, may tear” under “Direct to screen”. It disables upscaling and can add latency.</string>
     <string name="vulkan_render_fallback">Vulkan rendering is not used. %1$s</string>
     <string name="vulkan_reason_pyrowave">PyroWave video does not use it.</string>
     <string name="vulkan_reason_api">It needs Android 10 or later.</string>
@@ -584,6 +586,7 @@
     <string name="home_setup_dismiss">Dismiss</string>
     <string name="full_range_vulkan_switched">The decoder dropped full color range. Switched to Vulkan to keep black levels right.</string>
     <string name="full_range_vulkan_unavailable">This device can’t show the full color range, so dark areas may look different.</string>
+    <string name="launch_warning_split_controllers">For two controllers, choose Separate players in Nightjar’s Controllers setting and select a different controller in each game.</string>
     <string name="launch_warning_virtual_display_unavailable">The PC’s virtual display is unavailable, so this stream shows its physical display.</string>
     <string name="launch_warning_virtual_display_disabled_by_client">This device asked for the PC’s own display, so the stream does not use a virtual display.</string>
     <string name="frame_warp_update_host">Frame Warp is off: it needs the current version of Nightjar and of the PC’s streaming app.</string>
@@ -628,7 +631,7 @@
     <string name="wake_relay_unreachable">Nightjar could not reach your wake relay (%1$s). Check that it is on and online, then try again.</string>
     <string name="wake_relay_elsewhere">Your wake relay (%1$s) is not on the same network as %2$s, so it could not wake it.</string>
     <string name="wake_relay_network">Nightjar could not open a connection on this network. Check your internet connection and try again.</string>
-    <string name="wake_relay_none">%1$s can’t be woken from outside your home network yet. To wake it from away, open Nightjar on an always-on computer at home and turn on “Remote wake relay” in Settings › Streaming.</string>
+    <string name="wake_relay_none">%1$s can’t be woken from outside your home network yet. To wake it from away, open Nightjar on an always-on computer or Android TV at home and turn on “Remote wake relay” in Settings › Streaming.</string>
     <string name="settings_section_controller">Controller</string>
     <string name="controller_editor_summary">Sticks, triggers, vibration, motion, and buttons</string>
     <string name="controller_settings_menu">Controller settings</string>
@@ -781,10 +784,8 @@
     <string name="decoder_cpu_warmup_balanced">Balanced</string>
     <string name="decoder_cpu_warmup_strong">Strong</string>
     <string name="decoder_cpu_warmup_sustained">Sustained (high battery use)</string>
-    <string name="title_vulkan_front_buffer">Vulkan front buffer</string>
-    <string name="summary_vulkan_front_buffer">In Low latency and Ultra low latency, PyroWave or Render through Vulkan can draw straight into the displayed image. Turn this off if you see tearing or use a frame-generation overlay.</string>
     <string name="vulkan_front_buffer_unavailable">Nightjar is using standard video output for this stream.</string>
-    <string name="vulkan_front_buffer_compression_unconfirmed">GPU driver kept framebuffer compression active. Turn off Vulkan front buffer if tear-line artifacts appear.</string>
+    <string name="vulkan_front_buffer_compression_unconfirmed">GPU driver kept framebuffer compression active. Set “Direct to screen” to On if tear-line artifacts appear.</string>
     <string name="title_phase_lock">Display phase lock</string>
     <string name="summary_phase_lock">Reports display refresh timing to a compatible PC so frames arrive right before scanout, lowering latency and stutter. Leave on unless display refresh timing is unstable.</string>
     <string name="title_wifi_keepawake">Keep Wi-Fi awake</string>
@@ -1226,7 +1227,7 @@
     <string name="conn_metered_bitrate">So the bitrate is lower here. “%1$s” in Settings changes it.</string>
     <string name="pacing_ultra">Ultra low latency</string>
     <string name="title_frame_generation">Frame generation on this device</string>
-    <string name="summary_frame_generation">Fills the screen’s spare refreshes with predicted frames, so 60 fps moves more smoothly on a 120 Hz screen, without added delay. Fast scenes may show small errors, and it uses more graphics power and battery. Automatic picks the fastest way to find the motion. Not used with Low latency.</string>
+    <string name="summary_frame_generation">Makes motion smoother when your screen is faster than the stream, such as 60 fps on 120 Hz. It doesn’t make controls respond sooner. With Frame Warp on, your own turns are smoothed by Frame Warp. Other camera movement, such as strafing or cutscenes, may look less smooth. Fast scenes may show small errors, and it uses more power. Needs Balanced frame pacing, which can add a little delay.</string>
     <string name="frame_generation_unavailable">Frame generation is off for this stream: %1$s</string>
     <string name="frame_generation_reason_slow">the graphics chip takes too long for it</string>
     <string name="frame_generation_reason_search">no motion search works on this graphics chip</string>
@@ -1246,4 +1247,13 @@
     <string name="frame_generation_pacing_switch_reconnect">Switch to Balanced and reconnect</string>
     <string name="frame_generation_reconnects">%1$s (reconnects stream)</string>
     <string name="frame_generation_both">The PC generates frames too. Small errors add up, so one of the two is usually enough.</string>
+    <string name="title_direct_to_screen">Direct to screen</string>
+    <string name="direct_to_screen_on">On (Recommended)</string>
+    <string name="direct_to_screen_fastest">Fastest, may tear</string>
+    <string name="summary_direct_to_screen">PyroWave gives each picture straight to the screen instead of putting it in Android’s queue. “Fastest, may tear” draws into the picture on screen in Low latency and Ultra low latency; H.264, HEVC and AV1 need Render through Vulkan for it. Choose Off if a frame-generation overlay stops working.</string>
+    <string name="title_checkbox_wake_relay">Remote wake relay</string>
+    <string name="summary_checkbox_wake_relay">Let your paired remote devices wake sleeping PCs on this local network through this TV without port forwarding. Runs in the background with a quiet notification and pauses while streaming. On the PC, also turn on Remote wake relay and Play over the internet, and allow Host control for this TV.</string>
+    <string name="wake_relay_host_running">Running in the background.</string>
+    <string name="wake_relay_host_paused">Paused while streaming.</string>
+    <string name="wake_relay_host_turn_off">Turn off</string>
 </resources>

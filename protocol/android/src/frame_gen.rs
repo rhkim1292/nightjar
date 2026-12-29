@@ -10,7 +10,7 @@ use nightjar_core::frame_gen::{
     self, BLOCK, Method, Search, TEST_HEIGHT, TEST_WIDTH, Trial, Vector,
 };
 
-pub const API_VERSION: u32 = 4;
+pub const API_VERSION: u32 = 5;
 
 /// One search's answer to the test pictures (`FrameGenTrial`).
 #[repr(C)]
@@ -71,6 +71,10 @@ pub struct FrameGenApi {
     pub repeats_any: unsafe extern "C" fn(repeats: *const Repeats) -> i32,
     /// [`repeats::is_new`].
     pub is_new: extern "C" fn(differ: f32, moved: f32) -> i32,
+    /// Optical flow to use with the camera transform most recently latched.
+    pub cover_scale: extern "C" fn() -> f32,
+    /// 1 when a stationary view still needs a redraw for object motion.
+    pub cover_changed: extern "C" fn() -> i32,
 }
 
 pub static API: FrameGenApi = FrameGenApi {
@@ -92,6 +96,8 @@ pub static API: FrameGenApi = FrameGenApi {
     repeats_go_on: api_repeats_go_on,
     repeats_any: api_repeats_any,
     is_new: api_is_new,
+    cover_scale: api_cover_scale,
+    cover_changed: api_cover_changed,
 };
 
 /// The searches an Android renderer can have, with their codes (`FRAME_GEN_SEARCH_*`).
@@ -269,6 +275,14 @@ unsafe extern "C" fn api_repeats_any(repeats: *const Repeats) -> i32 {
     unsafe { repeats.as_ref() }.map_or(0, |r| i32::from(r.any()))
 }
 
+extern "C" fn api_cover_changed() -> i32 {
+    i32::from(crate::frame_warp::residual_changed())
+}
+
+extern "C" fn api_cover_scale() -> f32 {
+    crate::frame_warp::reprojection().scale()
+}
+
 extern "C" fn api_is_new(differ: f32, moved: f32) -> i32 {
     i32::from(repeats::is_new(differ, moved))
 }
@@ -363,6 +377,46 @@ mod tests {
         let wants = |by| [0, 1, -1].map(|search| (API.wants)(by, search));
         assert_eq!([0, 1, 2].map(wants), [[1, 1, 0], [1, 0, 0], [0, 1, 0]]);
         assert_eq!(wants(9), wants(0), "an unknown one is automatic");
+    }
+
+    #[test]
+    fn qualcomm_probe_fits_fold_wall_clock_and_rejects_slow() {
+        let trial = |search, right, took_ns| FrameGenTrial {
+            search,
+            right,
+            took_ns,
+        };
+        let choose_by = |by, trials: &[FrameGenTrial]| {
+            // SAFETY: a slice's own pointer and length.
+            unsafe { (API.choose)(trials.as_ptr(), trials.len(), 8_333_333, by) }
+        };
+        let fold_qcom = [trial(1, 1.0, 1_730_000)];
+        assert_eq!(
+            choose_by(0, &fold_qcom),
+            1,
+            "Automatic accepts 1.73 ms Qcom"
+        );
+        assert_eq!(
+            choose_by(1, &fold_qcom),
+            1,
+            "Own stand-in accepts 1.73 ms Qcom"
+        );
+        assert_eq!(choose_by(2, &fold_qcom), 1, "Chip accepts 1.73 ms Qcom");
+        assert_eq!(
+            choose_by(0, &[trial(1, 1.0, 2_230_000)]),
+            -1,
+            "Automatic rejects > 2.22 ms Qcom"
+        );
+        assert_eq!(
+            choose_by(2, &[trial(1, 1.0, 2_780_000)]),
+            -1,
+            "Chip rejects > 2.78 ms Qcom"
+        );
+        assert_eq!(
+            choose_by(0, &[trial(0, 1.0, 1_730_000)]),
+            -1,
+            "Shader keeps 1.67 ms limit"
+        );
     }
 
     #[test]

@@ -9,6 +9,7 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 
+import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.binding.video.PerformanceOverlay;
 import com.limelight.nativeapi.NativeSession;
 import com.limelight.nvstream.NvConnection;
@@ -21,6 +22,7 @@ import com.limelight.ui.NavigationDialogBuilder;
 import org.xmlpull.v1.XmlPullParserException;
 
 import java.io.IOException;
+import java.util.function.BooleanSupplier;
 
 /** The stream menu and what it runs: sheet lifecycle, options, controller navigation, leaving or ending the session, and server commands; host-side actions delegate to {@link GameHostActions}. */
 final class GameMenuActions {
@@ -274,18 +276,32 @@ final class GameMenuActions {
             game.messages.alert(R.string.stream_screenshot_failed, Toast.LENGTH_SHORT);
             return;
         }
-        android.view.Surface surface = game.videoSurface;
-        if ((surface == null || !surface.isValid()) && renderView != null && renderView.getSurfaceView() != null) {
-            surface = renderView.getSurfaceView().getHolder().getSurface();
-        }
-        android.view.TextureView textureView = renderView != null ? renderView.getTextureView() : null;
+        android.view.Surface source = game.videoSurface;
+        MediaCodecDecoderRenderer renderer = game.decoderRenderer;
         String appLabel = game.appName != null ? game.appName : (game.app != null ? game.app.getAppName() : null);
         int generation = game.foregroundGeneration;
-        android.view.Surface target = surface;
-        game.magnifier.withoutLens(restoreLens -> StreamScreenshot.capture(game, target, game.decoderRenderer,
-                textureView, size[0], size[1], appLabel,
+        // The copy thread reads only volatile state. Activity and view queries stay here.
+        BooleanSupplier current = () -> game.foreground && game.connected && generation == game.foregroundGeneration;
+        game.magnifier.withoutLens(restoreLens -> {
+            // Hiding the lens can take several frames. Never pair an old surface with a new stream.
+            if (!current.getAsBoolean() || game.isFinishing() || game.isDestroyed()
+                    || source != game.videoSurface || renderer != game.decoderRenderer) {
+                restoreLens.run();
+                return;
+            }
+            android.view.Surface fallback = renderView != null && renderView.getSurfaceView() != null
+                    ? renderView.getSurfaceView().getHolder().getSurface() : null;
+            android.view.Surface target = fallback != null && source != fallback && (source == null || !source.isValid())
+                    ? fallback : source;
+            android.view.TextureView textureView = renderView != null ? renderView.getTextureView() : null;
+            StreamScreenshot.capture(game, target, renderer, textureView, size[0], size[1], appLabel, current,
                 new StreamScreenshot.Callback() {
-                    @Override public void onCaptured() { restoreLens.run(); }
+                    private boolean captured;
+
+                    @Override public void onCaptured() {
+                        captured = true;
+                        restoreLens.run();
+                    }
 
                     @Override public void onSaved(String filename) {
                         if (game.isFinishing() || game.isDestroyed()) return;
@@ -298,13 +314,15 @@ final class GameMenuActions {
                     }
 
                     @Override public void onFailed(String reason) {
-                        restoreLens.run();
+                        // Saving can fail after the lens has already returned.
+                        if (!captured) restoreLens.run();
                         if (game.isFinishing() || game.isDestroyed()) return;
                         if (game.foreground && generation == game.foregroundGeneration) {
                             game.messages.alert(R.string.stream_screenshot_failed, Toast.LENGTH_SHORT);
                         }
                     }
-                }));
+                });
+        });
     }
 
     /** The controller quit combo: leaves the stream like the menu's Disconnect. */
@@ -541,7 +559,8 @@ final class GameMenuActions {
         options.launchNotice = com.limelight.nvstream.http.LaunchWarning.text(
                 game.conn.getLaunchWarningCode(), game.conn.getLaunchWarningMessage(),
                 game.getString(R.string.launch_warning_virtual_display_unavailable),
-                game.getString(R.string.launch_warning_virtual_display_disabled_by_client));
+                game.getString(R.string.launch_warning_virtual_display_disabled_by_client),
+                game.getString(R.string.launch_warning_split_controllers));
         options.problems = doctor.problemsText();
         options.problemsReconnect = doctor.reconnectHelps();
         options.colours = doctor.colours();

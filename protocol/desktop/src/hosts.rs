@@ -116,6 +116,9 @@ const RECHECK_INTERVAL: Duration = Duration::from_secs(1);
 /// How often a PC's internet play reply is read again while it is reached on its network.
 const INTERNET_READ_INTERVAL: Duration =
     Duration::from_millis(nightjar_policy::hosts::INTERNET_PLAY_READ_INTERVAL_MS);
+/// How soon it is read again while the PC says its joined networks are still coming online.
+const INTERNET_RETRY_INTERVAL: Duration =
+    Duration::from_millis(nightjar_policy::hosts::INTERNET_PLAY_RETRY_INTERVAL_MS);
 /// A listed PC can be met elsewhere while another one still starts at the address that was
 /// announced, or answers slowly there. mDNS doesn't repeat itself, so that many more polls look.
 const ANNOUNCED_POLLS: u8 = 3;
@@ -232,6 +235,8 @@ pub struct Hosts {
     /// Optional test override for `run_away_wake` so unit tests never bind `0.0.0.0:0` or send live STUN/DHT packets.
     #[cfg(test)]
     away_wake_runner: Option<AwayWakeRunner>,
+    /// Last provider-membership online counter observed by this host list.
+    overlay_epoch: u64,
     /// The demo's PCs while a first-run page shows a shorter list.
     #[cfg(feature = "demo-library")]
     pub(crate) demo_shelf: Vec<Host>,
@@ -421,6 +426,7 @@ impl Hosts {
             pending_quits: Vec::new(),
             wake_relay_keys: wake_relay::KeysStore::default(),
             wake_on_lan: true,
+            overlay_epoch: rubylight_traverse::overlay::online_epoch(),
             wake_cancel: None,
             wake_anyway: None,
             #[cfg(test)]
@@ -520,14 +526,29 @@ impl Hosts {
             pinned_check: false,
             via_remote: None,
             internet_read: None,
+            networks_epoch: 0,
             foundation_probe: None,
             probing_foundation: false,
         });
         id
     }
 
+    /// Clears the last addresses read when a provider membership on this device came online, so
+    /// the next poll on the PC's network reads its reply again.
+    fn sync_overlay_epoch(&mut self) {
+        let now = rubylight_traverse::overlay::online_epoch();
+        if now == self.overlay_epoch {
+            return;
+        }
+        self.overlay_epoch = now;
+        for host in &mut self.list {
+            host.internet_read = None;
+        }
+    }
+
     /// Starts polling every due host; returns `true` when at least one host started polling.
     pub fn poll_tracked(&mut self, shown: bool, waking: Option<u64>) -> bool {
+        self.sync_overlay_epoch();
         #[cfg(any(target_os = "ios", target_os = "tvos"))]
         self.update_discovery_state();
         if self.identity.is_none() {

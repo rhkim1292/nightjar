@@ -142,8 +142,7 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
     // shortcuts, Controllers, Control Center and USB.
     &[
         &["controllers", "multi_controller"],
-        &["deadzone"],
-        &["trigger_deadzone"],
+        &["siri_remote_pointer"],
         &["disable_rumble", "rumble_feel"],
         &["gamepad_menu_combo"],
         &["guide_hold_ms"],
@@ -166,7 +165,9 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["device_haptics_fallback"],
         &["gamepad_motion_fallback"],
         &["emulated_controller"],
+        &["deadzone"],
         &["stick_outer_deadzone"],
+        &["trigger_deadzone"],
         &["controller_motion"],
         &["gyro_button"],
         &["swap_face_buttons"],
@@ -185,6 +186,7 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["four_finger_tap"],
         &["pinch_to_zoom"],
         &["mouse_mode"],
+        &["right_drag_camera"],
         &["pointer_region_lock"],
         &["mouse_speed"],
         &["scroll_speed"],
@@ -221,12 +223,13 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["mute_audio"],
         &["mute_on_focus_loss"],
         &["audio_passthrough"],
+        &["sound_buffer"],
     ],
     &[
         &["overlay", "overlay_mode"],
-        &["overlay_position"],
-        &["overlay_size"],
-        &["overlay_panel_opacity"],
+        &["client_command_start"],
+        &["client_command_end"],
+        &["client_command_wait"],
         &["auto_reconnect"],
         &["client_roaming", "roaming_metered"],
         &["network_grace_ms"],
@@ -236,6 +239,9 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["wake_on_lan"],
         &["hide_connection_warnings"],
         &["stream_tips"],
+        &["overlay_position"],
+        &["overlay_size"],
+        &["overlay_panel_opacity"],
         &["compact_overlay_device_info"],
         &["floating_stream_button"],
         &["dual_screen"],
@@ -263,13 +269,14 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
     ],
     &[
         &["codec"],
+        &["graphics_card"],
+        &["renderer"],
         &["hdr_format"],
         &["prefer_yuv444"],
         &["sdr_10bit"],
-        &["graphics_card"],
-        &["renderer"],
-        &["native_decoders"],
+        &["native_decoding"],
         &["display_output"],
+        &["amd_low_latency_decode"],
         &["steamos_dock_vrr_recovery"],
         &["mcp_troubleshooting_enabled"],
         &["mcp_computer_use_enabled"],
@@ -358,6 +365,7 @@ mod controls_sections;
 mod finger_tap_rows;
 pub(in crate::ui) mod ios;
 mod narrow;
+mod private_networks;
 mod profiles;
 mod row;
 mod rows;
@@ -467,6 +475,8 @@ pub(super) struct SectionsCtx<'a, 'h> {
     pub(super) taps_kept: bool,
     pub(super) wayland: bool,
     pub(super) layered: bool,
+    /// The live overlay follows the launcher's zoom even in a scoped editor.
+    pub(super) ui_zoom: u32,
     /// The controller remaps of the PC or game the page is for.
     pub(super) layers: &'a crate::controller_layers::MappingLayers,
     pub(super) open: &'static str,
@@ -722,7 +732,8 @@ impl Launcher {
     }
 
     /// What scrolls on a settings page. The side list stays in its place below the chrome while the
-    /// rows go by, for as long as the window has the room for all of it.
+    /// rows go by, for as long as the window has the room for all of it. On an open iPhone Duo it always
+    /// stays and scrolls by itself (`own_scroll`): each half of the screen follows the finger on it.
     fn settings_body(
         &mut self,
         ui: &mut Ui,
@@ -734,6 +745,7 @@ impl Launcher {
         let screen = self.screen;
         // A page of one section, in place of the list, leads back to it instead.
         let page_of = self.settings_view.stacked && self.settings_view.page_open;
+        let page_start = ui.available_rect_before_wrap().top();
         if !page_of || self.settings_view.listing() {
             self.header(ui, view, commands);
         }
@@ -785,20 +797,35 @@ impl Launcher {
                 Pos2::new(page.left(), top),
                 Pos2::new(list_right, page.bottom()),
             );
-            let mut side = ui.new_child(
-                UiBuilder::new()
-                    .id_salt("settings-sections")
-                    .max_rect(list)
-                    .layout(Layout::top_down(Align::Min)),
-            );
-            self.settings_search(&mut side);
-            self.customized_switch(&mut side);
-            side.add_space(space::S);
-            (entries, profiles) =
-                self.section_list(&mut side, sections, layered, ListPlace::Side, commands);
-            let drawn = side.min_rect().height();
-            ui.data_mut(|d| d.insert_temp(height_id, drawn));
-            side_bottom = page.top() + drawn;
+            let mut add = |side: &mut Ui| {
+                self.settings_search(side);
+                self.customized_switch(side);
+                side.add_space(space::S);
+                self.section_list(side, sections, layered, ListPlace::Side, commands)
+            };
+            if fold.is_some() {
+                // It goes with the page's own name above it. Without one nothing moves it, not even the
+                // page pulled down past its top.
+                let named = page.top() > page_start + 0.5;
+                let top = if named {
+                    page.top().max(view_top)
+                } else {
+                    view_top
+                };
+                let list = list.with_min_y(top);
+                (entries, profiles) = narrow::own_scroll(ui, screen, list, add);
+            } else {
+                let mut side = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt("settings-sections")
+                        .max_rect(list)
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                (entries, profiles) = add(&mut side);
+                let drawn = side.min_rect().height();
+                ui.data_mut(|d| d.insert_temp(height_id, drawn));
+                side_bottom = page.top() + drawn;
+            }
             // A row wider than this parts a name from its control.
             let right = if cfg!(target_os = "tvos") {
                 page.right()
@@ -1180,8 +1207,10 @@ impl Launcher {
             } else {
                 tr(self.settings_view.section)
             };
-            if self.settings_view.stacked {
-                // The control stands above, beside the way back.
+            // The stacked global list already has the picker beside Settings.
+            // A Duo section puts Back in the rail, so it still needs its own picker.
+            let global_list = self.screen == Screen::Settings && self.settings_view.listing();
+            if self.settings_view.stacked && (global_list || safe_area::duo(ui.ctx()).is_none()) {
                 heading(ui, words, ui.available_width());
                 ui.add_space(space::S);
             } else {
@@ -1287,6 +1316,10 @@ impl Launcher {
             )),
             display_modes: true,
             sources: &self.inherited_from,
+            commands_offered: self.client_commands
+                && !self.tv
+                && !self.ios
+                && !matches!(self.screen, Screen::ProfileSettings(_)),
             own,
             query: Query::new(&self.settings_view.query),
             pass: 0,
@@ -1328,6 +1361,7 @@ impl Launcher {
             customized: (self.settings_view.customized_only)
                 .then_some(&mut self.settings_view.customized_kept),
             tv: self.tv,
+            apple_tv: self.apple_tv,
             ios: self.ios,
             touch_screen: self.touch_screen,
         };
@@ -1371,6 +1405,7 @@ impl Launcher {
         let show_steamgriddb = self.picture_waits.is_some() || requested("SteamGridDB");
         let show_igdb = requested("IGDB");
         let game_info_keys = &mut self.game_info_keys;
+        let ui_zoom = self.settings.ui_zoom;
         let s = if layered {
             &mut self.edit_settings
         } else {
@@ -1380,6 +1415,7 @@ impl Launcher {
             before_window_mode,
             before_windowed_launcher,
             before_wake_relay,
+            before_internet_play,
             before_mcp_enabled,
             before_troubleshooting,
             before_sharp_color,
@@ -1387,6 +1423,7 @@ impl Launcher {
             s.window_mode,
             s.windowed_launcher,
             s.wake_relay,
+            s.internet_play,
             s.mcp_computer_use_enabled,
             s.mcp_troubleshooting_enabled,
             sharp_color(s),
@@ -1428,6 +1465,7 @@ impl Launcher {
                 taps_kept,
                 wayland,
                 layered,
+                ui_zoom,
                 layers: &layers,
                 open,
                 vrr_offered,
@@ -1557,13 +1595,13 @@ impl Launcher {
         if before_digest.is_some_and(|before| s.digest() != before) {
             self.settings_dirty = true;
         }
-        // The Window row moves the launcher's own window at once, as Fullscreen moves a stream's;
-        // the other rows wait for the page to close. A PC's, game's or profile's Window value is
-        // theirs alone and acts when it streams.
+        // Apply device-wide changes while the page is open. Private networks
+        // must see the Internet Play switch before the user chooses Add.
         if !layered
             && (s.window_mode != before_window_mode
                 || s.windowed_launcher != before_windowed_launcher
                 || s.wake_relay != before_wake_relay
+                || s.internet_play != before_internet_play
                 || s.mcp_computer_use_enabled != before_mcp_enabled
                 || s.mcp_troubleshooting_enabled != before_troubleshooting)
         {

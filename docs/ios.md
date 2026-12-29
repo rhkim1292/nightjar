@@ -19,7 +19,7 @@ The iOS and iPadOS app runs the same interface, Rust streaming engine and Apple 
 - **Control Center and sharing.** Common actions appear in a side panel on iPad and in landscape, or a bottom sheet on an upright iPhone. Choose **More** for the PC keyboard, touch modes, controller layout, video output, audio, guest access, file transfers and [recording clips](console.md#instant-replay). **Pause** is available when the PC permits it. The optional floating button opens the same menu.
 - **Files and clips.** Select files in the iOS file picker. Downloads, saved clips and screenshots appear under **Nightjar** in Files. Choose **Share** on a new clip after playing to open the iOS share sheet. Nightjar keeps the display awake during a transfer. Locking the device or switching apps gives it only a few more seconds to finish.
 - **Monitor or TV** — a connected display shows the stream full screen while the device is its touchpad and keyboard. See [Stream on a monitor or TV](#stream-on-a-monitor-or-tv).
-- **iPhone Duo** — Open or close the phone during a stream to move the picture and touch controls between screens. Native resolution uses the inner screen size on both screens. Change the sidebar position on the inner screen under Settings › App › Side bar position.
+- **iPhone Duo** — Open or close the phone during a stream to move the picture and touch controls between screens. Native resolution uses the inner screen size on both screens. Change the sidebar position on the inner screen under Settings › App › Side bar position. On the inner screen, the list of settings sections and the settings beside it scroll separately. The sidebar keeps its size when text gets larger.
   - New installations start at 2670×1808, 80 Mbps and Multi-touch with automatic keyboard opening off. Existing settings stay in place.
   - With automatic orientation, stand the phone half open in portrait to play above the fold. Turn on On-screen controls in Control Center to use the lower half as a gamepad. In landscape the picture spans the screen and Control Center opens to the right of the fold.
   - Half-open layouts require iOS 27.1 or later and a build made with the iOS 27.1 SDK or later. Builds made with older SDKs still support switching screens on a recognized Duo.
@@ -81,12 +81,29 @@ If the signing tool asks about app extensions, keep **NightjarWidget** to use th
 
 On first launch, allow **Local Network** access when iOS prompts so Nightjar can discover and stream from your PC.
 
+### Private networks
+
+Turn on **Play over the internet** and open **Streaming → Private networks**.
+Nightjar runs Tailscale and ZeroTier inside the app. It pauses idle memberships
+in the background and resumes them on return if the setting is still on.
+A stream or a pending Tailscale sign-in keeps its session until the OS suspends
+or terminates the app. Return to Nightjar after signing in through the browser.
+
+Release builds include two frameworks. When re-signing, sign both inside
+`Nightjar.app/Frameworks` with the app’s identity before signing the app.
+Verify the original release before re-signing. After re-signing, add
+`--resigned` to the verifier command to check the new team and inventory.
+No VPN extension is required. Omit `RUBYLIGHT_NETWORK_SDKS` to build without
+these providers.
+
 ## Build the .ipa and Simulator .app
 
 On macOS with Xcode 27.1 or later (iOS 27.1 SDK for iPhone Duo; `IPHONEOS_DEPLOYMENT_TARGET` stays 16.0 so the app still supports iOS 16+), Rust stable and Python 3.10+:
 
 ```sh
 brew install cmake meson ninja pkg-config
+# Use Go 1.27.5 to match the release frameworks.
+export RUBYLIGHT_NETWORK_SDKS=1
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 cd protocol
 

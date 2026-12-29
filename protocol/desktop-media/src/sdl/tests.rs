@@ -798,3 +798,137 @@ fn displays_that_switch_keep_their_choice_of_modes() {
     assert_eq!(exclusive_mode(FullscreenModes::MacSwitch, Some(modes[1]), &modes, (3840, 2160, 120.0)), None);
     assert_eq!(exclusive_mode(FullscreenModes::MacSwitch, Some(modes[0]), &modes, (3840, 2160, 120.0)), Some(1));
 }
+
+fn audio_category_hint() -> Option<String> {
+    // SAFETY: SDL returns a static/NUL-terminated string or null; copied before returning.
+    let value = unsafe { SDL_GetHint(SDL_HINT_AUDIO_CATEGORY) };
+    (!value.is_null()).then(|| {
+        unsafe { CStr::from_ptr(value) }
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
+#[test]
+fn the_interface_category_is_ambient_only_while_that_device_opens() {
+    let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: serialized under `TEST_LOCK`; both strings are static and NUL-terminated.
+    unsafe { SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, c"ambient".as_ptr()) };
+    let media_seen = with_default_audio_category(audio_category_hint);
+    assert_eq!(
+        media_seen, None,
+        "stream, microphone and Work opens start from SDL's default category"
+    );
+    assert_eq!(audio_category_hint(), None);
+    let interface_seen = with_interface_audio_category(audio_category_hint);
+    assert_eq!(interface_seen.as_deref(), Some("ambient"));
+    assert_eq!(audio_category_hint(), None);
+    // SAFETY: serialized under `TEST_LOCK`.
+    unsafe { SDL_ResetHint(SDL_HINT_AUDIO_CATEGORY) };
+}
+
+#[test]
+fn audio_category_wrappers_serialize_concurrent_opens() {
+    let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let (media_tx, media_rx) = std::sync::mpsc::channel();
+
+    let interface_thread = std::thread::spawn(move || {
+        with_interface_audio_category(|| {
+            assert_eq!(audio_category_hint().as_deref(), Some("ambient"));
+            entered_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            // No concurrent default-category open may have cleared the hint mid-open.
+            assert_eq!(audio_category_hint().as_deref(), Some("ambient"));
+        });
+    });
+
+    entered_rx.recv().unwrap();
+
+    let media_thread = std::thread::spawn(move || {
+        with_default_audio_category(|| {
+            let hint = audio_category_hint();
+            media_tx.send(hint).unwrap();
+        });
+    });
+
+    assert!(
+        media_rx
+            .recv_timeout(std::time::Duration::from_millis(30))
+            .is_err(),
+        "default-category open must wait while interface-category open holds the lock"
+    );
+
+    release_tx.send(()).unwrap();
+    interface_thread.join().unwrap();
+    let media_hint = media_rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("default-category open must proceed once interface open finishes");
+    media_thread.join().unwrap();
+    assert_eq!(media_hint, None);
+    assert_eq!(audio_category_hint(), None);
+
+    // Parallel interleaving across threads must never cross-contaminate hints.
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..200 {
+                let seen = with_interface_audio_category(audio_category_hint);
+                assert_eq!(seen.as_deref(), Some("ambient"));
+            }
+        });
+        scope.spawn(|| {
+            for _ in 0..200 {
+                let seen = with_default_audio_category(audio_category_hint);
+                assert_eq!(seen, None);
+            }
+        });
+    });
+    assert_eq!(audio_category_hint(), None);
+}
+
+#[test]
+fn external_audio_session_keeps_external_hint_across_default_and_interface_opens() {
+    let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    struct ResetExternal;
+    impl Drop for ResetExternal {
+        fn drop(&mut self) {
+            set_external_audio_session(false);
+        }
+    }
+    let _reset = ResetExternal;
+
+    set_external_audio_session(true);
+    assert_eq!(audio_category_hint().as_deref(), Some("external"));
+
+    // Stream playback, microphone, and controller opens must keep "external" while `ios_bridge`
+    // owns AVAudioSession so SDL CoreAudio never overwrites category/mode/AllowBluetooth.
+    let stream_seen = with_default_audio_category(audio_category_hint);
+    assert_eq!(stream_seen.as_deref(), Some("external"));
+    assert_eq!(audio_category_hint().as_deref(), Some("external"));
+
+    // Even if an interface open ran defensively, dropping its guard restores "external".
+    let interface_seen = with_interface_audio_category(audio_category_hint);
+    assert_eq!(interface_seen.as_deref(), Some("ambient"));
+    assert_eq!(audio_category_hint().as_deref(), Some("external"));
+
+    // Once the stream session deactivates, non-interface opens return to SDL's default category.
+    set_external_audio_session(false);
+    assert_eq!(audio_category_hint(), None);
+    let work_seen = with_default_audio_category(audio_category_hint);
+    assert_eq!(work_seen, None);
+    assert_eq!(audio_category_hint(), None);
+}
+
+#[test]
+fn ios_audio_session_close_patch_is_wired_for_ios_and_tvos_only() {
+    let patch = include_str!("../../../vendor/sdl3-src/patches/ios-audio-session-close.patch");
+    assert!(patch.contains("a/src/audio/coreaudio/SDL_coreaudio.m"));
+    assert!(patch.contains("data.closing = open ? NULL : device;"));
+    assert!(patch.contains("device != data->closing"));
+    assert!(patch.contains("SDL_strcasecmp(hint, \"external\") == 0"));
+    assert!(patch.contains("open || session_active"));
+    assert!(patch.contains("AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation"));
+    assert!(include_str!("../../ios-deps.sh").contains("ios-audio-session-close.patch"));
+    assert!(!include_str!("../../macos-deps.sh").contains("ios-audio-session-close.patch"));
+}

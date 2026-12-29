@@ -71,6 +71,10 @@ mod ffi {
     unsafe extern "C" {
         pub fn nj_ios_on_main(work: extern "C" fn());
         pub fn nj_ios_watch_pads(moved: extern "C" fn());
+        #[cfg(target_os = "ios")]
+        pub fn nj_ios_exclude_backup(path: *const c_char) -> bool;
+        #[cfg(target_os = "tvos")]
+        pub fn nj_tv_cover_login(hide: bool);
         pub fn nj_ios_display_info(ui_window: *mut c_void, out: *mut DisplayInfo) -> bool;
         pub fn nj_ios_reduces_motion() -> bool;
         #[cfg(target_os = "ios")]
@@ -144,6 +148,23 @@ mod ffi {
         pub fn nj_ios_bonjour_stop();
         pub fn nj_ios_bonjour_poll(buf: *mut c_char, cap: usize) -> usize;
     }
+}
+
+/// Keep provider identities local to this installation, including after device migration.
+#[cfg(target_os = "ios")]
+pub fn exclude_backup(path: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(path.as_os_str().as_bytes()).is_ok_and(|path| {
+        // SAFETY: Foundation consumes this NUL-terminated filesystem path synchronously.
+        unsafe { ffi::nj_ios_exclude_backup(path.as_ptr()) }
+    })
+}
+
+/// Cover the Apple TV launcher for the system snapshot.
+#[cfg(target_os = "tvos")]
+pub fn cover_login(hide: bool) {
+    // SAFETY: Called on the UIKit main thread by the SDL app lifecycle callbacks.
+    unsafe { ffi::nj_tv_cover_login(hide) }
 }
 
 /// Extracts the native `UIWindow*` from an `SDL_Window*` via `SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER`.
@@ -436,6 +457,24 @@ pub fn reduces_motion() -> bool {
     }
 }
 
+/// The patched SDL's window property for forwarding remote Back to tvOS (`vendor/sdl3-src/patches/tvos-back-leaves.patch`).
+#[cfg(any(target_os = "tvos", test))]
+const BACK_LEAVES: &std::ffi::CStr = c"SDL.window.uikit.back_leaves";
+
+/// Only the remote's Back may leave. Gamepads stay on SDL's gamepad path, including
+/// when launcher gamepad navigation is disabled. Main thread only.
+#[cfg(target_os = "tvos")]
+pub fn back_leaves(window: *mut sdl3_sys::everything::SDL_Window, remote: bool) {
+    use sdl3_sys::everything::*;
+    // SAFETY: a live window on the main thread and a static property name.
+    unsafe {
+        let props = SDL_GetWindowProperties(window);
+        if SDL_GetBooleanProperty(props, BACK_LEAVES.as_ptr(), false) != remote {
+            SDL_SetBooleanProperty(props, BACK_LEAVES.as_ptr(), remote);
+        }
+    }
+}
+
 /// Temporarily boosts screen brightness to 100% during HDR streaming (restoring on `false`).
 pub fn set_hdr_brightness(ui_window: *mut c_void, boost: bool) {
     #[cfg(any(target_os = "ios", target_os = "tvos"))]
@@ -509,6 +548,9 @@ pub fn request_orientation(
 pub fn configure_audio_session(with_mic: bool, allow_bluetooth: bool) -> bool {
     #[cfg(any(target_os = "ios", target_os = "tvos"))]
     {
+        // Tell SDL CoreAudio (`ios-audio-session-close.patch`) that `ios_bridge` owns
+        // `AVAudioSession` before any stream playback/mic device opens or closes.
+        crate::sdl::set_external_audio_session(true);
         // SAFETY: `AVAudioSession` singleton configuration.
         unsafe { ffi::nj_ios_audio_configure(with_mic, allow_bluetooth) }
     }
@@ -522,9 +564,12 @@ pub fn configure_audio_session(with_mic: bool, allow_bluetooth: bool) -> bool {
 /// Deactivates `AVAudioSession` after a stream ends so background music can resume.
 pub fn deactivate_audio_session() {
     #[cfg(any(target_os = "ios", target_os = "tvos"))]
-    // SAFETY: `AVAudioSession` singleton deactivation.
-    unsafe {
-        ffi::nj_ios_audio_deactivate();
+    {
+        // SAFETY: `AVAudioSession` singleton deactivation.
+        unsafe {
+            ffi::nj_ios_audio_deactivate();
+        }
+        crate::sdl::set_external_audio_session(false);
     }
 }
 
@@ -1356,6 +1401,30 @@ mod tests {
         let quit = SDL_Event { r#type: SDL_EVENT_QUIT.0 };
         // SAFETY: only the tag is read for a non-touch event.
         assert_eq!(unsafe { delivered_finger(&quit) }, None);
+    }
+
+    #[test]
+    fn the_back_patch_has_the_property_asked_for_and_is_built_for_apple_tv() {
+        let patch = include_str!("../../vendor/sdl3-src/patches/tvos-back-leaves.patch");
+        assert!(patch.contains(&format!("\"{}\"", BACK_LEAVES.to_str().unwrap())));
+        assert!(include_str!("../ios-deps.sh").contains("tvos-back-leaves.patch"));
+        assert!(!include_str!("../macos-deps.sh").contains("tvos-back-leaves.patch"));
+    }
+
+    #[test]
+    fn ios_audio_configure_gates_voice_chat_on_bluetooth_and_pins_builtin_mic() {
+        let bridge = include_str!("ios_bridge.m");
+        assert!(
+            bridge.contains("(with_mic && allow_bluetooth)\n            ? AVAudioSessionModeVoiceChat\n            : AVAudioSessionModeDefault"),
+            "ModeVoiceChat implicitly enables Bluetooth HFP and must only be used when allow_bluetooth is true"
+        );
+        assert!(bridge.contains("AVAudioSessionPortHeadsetMic"));
+        assert!(bridge.contains("AVAudioSessionPortUSBAudio"));
+        assert!(bridge.contains("AVAudioSessionPortBuiltInMic"));
+        assert!(bridge.contains("[session setPreferredInput:builtin_mic error:&err]"));
+        assert!(bridge.contains("[session setPreferredInput:nil error:&err]"));
+        assert!(bridge.contains("AVAudioSessionRouteChangeNotification"));
+        assert!(bridge.contains("g_audio_prefer_builtin_mic"));
     }
 
     #[test]

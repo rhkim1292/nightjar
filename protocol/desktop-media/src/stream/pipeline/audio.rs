@@ -130,22 +130,16 @@ fn supports_controller_headphones(sample_rate: u32) -> bool {
     sample_rate == CONTROLLER_HEADPHONE_RATE
 }
 
-/// Applies the `false -> true` / `true -> false` external-routing transitions for one packet so
-/// `sink.clear()` runs only on entry and `playout.stop()` runs only on exit, preserving Opus PLC
-/// fade state across consecutive lost packets while routed.
-fn apply_external_route_transition(
-    playout: &mut Playout,
-    was_routed: bool,
-    routed: bool,
-    mut clear_sink: impl FnMut(),
-) {
+/// Change route before decoding: on unplug the first speaker packet needs
+/// its silence lead. Steady headphone playback keeps the decoder's fade state.
+fn apply_external_route_transition(playout: &mut Playout, routed: bool, clear_sink: impl FnOnce()) {
+    if routed == playout.is_external_routed() {
+        return;
+    }
     if routed {
-        if !was_routed {
-            playout.set_external_routed(true);
-            clear_sink();
-        }
-    } else if was_routed {
-        playout.set_external_routed(false);
+        playout.set_external_routed(true);
+        clear_sink();
+    } else {
         playout.stop();
     }
 }
@@ -412,11 +406,16 @@ pub fn audio_renderer(
     mute: bool,
     output_device: String,
     place: bool,
+    floor_us: u32,
 ) -> Box<dyn AudioRenderer> {
     if mute {
         Box::new(session::SilentAudio)
     } else {
-        Box::new(Audio::new(shared, passthrough, output_device).placing(place))
+        Box::new(
+            Audio::new(shared, passthrough, output_device)
+                .placing(place)
+                .sound_buffer(floor_us),
+        )
     }
 }
 
@@ -511,24 +510,27 @@ fn sdl_audio_driver() -> String {
 /// # Safety
 /// SDL's audio subsystem is active.
 unsafe fn open_output(device: SDL_AudioDeviceID, spec: &SDL_AudioSpec) -> *mut SDL_AudioStream {
-    // SAFETY: the caller's; `spec` outlives the calls.
-    let open = || unsafe { SDL_OpenAudioDeviceStream(device, spec, None, std::ptr::null_mut()) };
-    if let Some(period) = short_period(spec.freq.max(0) as u32) {
-        crate::sdl::set_hint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, period);
-        let stream = open();
-        crate::sdl::set_hint(
-            SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,
-            crate::sdl::AUDIO_FRAMES,
-        );
-        if !stream.is_null() {
-            return stream;
+    crate::sdl::with_default_audio_category(|| {
+        // SAFETY: the caller's; `spec` outlives the calls.
+        let open =
+            || unsafe { SDL_OpenAudioDeviceStream(device, spec, None, std::ptr::null_mut()) };
+        if let Some(period) = short_period(spec.freq.max(0) as u32) {
+            crate::sdl::set_hint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, period);
+            let stream = open();
+            crate::sdl::set_hint(
+                SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,
+                crate::sdl::AUDIO_FRAMES,
+            );
+            if !stream.is_null() {
+                return stream;
+            }
+            eprintln!(
+                "nightjar: audio: no output with a 5 ms period ({}); trying 10 ms",
+                crate::sdl::error()
+            );
         }
-        eprintln!(
-            "nightjar: audio: no output with a 5 ms period ({}); trying 10 ms",
-            crate::sdl::error()
-        );
-    }
-    open()
+        open()
+    })
 }
 
 /// The name of the device SDL has the stream on.
@@ -730,6 +732,8 @@ pub struct Audio {
     /// The system places the channels around the player, where it can.
     #[cfg_attr(not(any(windows, target_vendor = "apple")), allow(dead_code))]
     place: bool,
+    /// "Sound buffer": the least sound waits before the network asks for more.
+    floor_us: u32,
     /// 7.1.4's output, and that of placed surround, instead of `stream`: SDL opens at most 8
     /// channels and places none.
     #[cfg(windows)]
@@ -782,6 +786,7 @@ impl Audio {
             sample_rate: 48_000,
             last_device_gen,
             place: false,
+            floor_us: 0,
             #[cfg(windows)]
             wasapi: None,
             #[cfg(target_vendor = "apple")]
@@ -801,6 +806,11 @@ impl Audio {
 
     fn placing(mut self, place: bool) -> Self {
         self.place = place;
+        self
+    }
+
+    fn sound_buffer(mut self, floor_us: u32) -> Self {
+        self.floor_us = floor_us;
         self
     }
 
@@ -1131,12 +1141,9 @@ impl Audio {
         let decoder = decoder.with_target_rate(self.sample_rate, WASAPI_RATE);
         let playout_frame_samples =
             scaled_frame_samples(self.sample_rate, WASAPI_RATE, frame_samples);
-        let playout = Arc::new(Mutex::new(Playout::with_sample_rate(
-            decoder,
-            WASAPI_RATE,
-            playout_frame_samples,
-            0,
-        )));
+        let mut playout = Playout::with_sample_rate(decoder, WASAPI_RATE, playout_frame_samples, 0);
+        playout.set_floor_us(self.floor_us);
+        let playout = Arc::new(Mutex::new(playout));
         self.playout = Some(playout.clone());
         if !self.open_wasapi(playout) && self.channels != super::super::wasapi::CHANNELS {
             // The decoder now gives WASAPI's rate, whatever plays it.
@@ -1319,11 +1326,9 @@ impl Audio {
         // Query controller-headphone routing and pre-reserve reusable scratch buffers OUTSIDE both
         // SDL output and playout locks so `controller_sinks` mutexes are never nested inside
         // `StreamLock` or `Playout`.
-        let rate_hint = self.sink_sample_rate().max(1);
-        let can_route_external =
-            supports_controller_headphones(rate_hint) && !self.controller_sinks.is_empty();
-        let any_controller_routed =
-            can_route_external && self.controller_sinks.iter().any(|h| lock(h).is_routed());
+        let rate = self.sink_sample_rate().max(1);
+        let any_controller_routed = supports_controller_headphones(rate)
+            && self.controller_sinks.iter().any(|h| lock(h).is_routed());
         if any_controller_routed {
             let min_samples = HEADPHONE_SCRATCH_MIN_FRAMES * self.channels.max(2);
             if self.headphone_pcm_scratch.capacity() < min_samples {
@@ -1355,14 +1360,8 @@ impl Audio {
             playout.set_muted(self.shared.background_muted.load(Ordering::Relaxed));
             let channels = playout.channels();
             let bytes_per_sample = 4 * channels as i32;
-            let rate = self.sink_sample_rate().max(1);
-            let can_route_external =
-                supports_controller_headphones(rate) && !self.controller_sinks.is_empty();
-            if !can_route_external && playout.is_external_routed() {
-                playout.set_external_routed(false);
-                playout.stop();
-            }
-            let was_routed = playout.is_external_routed();
+            let routed = any_controller_routed && channels > 0;
+            apply_external_route_transition(&mut playout, routed, || sink.clear());
             let queued = sink.queued();
             let fed = playout.packet(packet, (queued / bytes_per_sample) as usize, now_us());
             let counters = &self.shared.counters;
@@ -1401,7 +1400,6 @@ impl Audio {
                     haptics_frames =
                         downmix_haptics_mono(active, channels, local_gain, &mut haptics_mono);
                 }
-                let routed = can_route_external && any_controller_routed && channels > 0;
                 if routed {
                     let active = &pcm[lead * channels..];
                     scale_pcm_into(active, local_gain, &mut headphone_scratch);
@@ -1410,7 +1408,6 @@ impl Audio {
                 } else if !sink.is_none() {
                     sink.put(pcm);
                 }
-                apply_external_route_transition(&mut playout, was_routed, routed, || sink.clear());
             }
         }
         // Downmix once and feed controller headphone sinks outside both SDL output and playout
@@ -1422,7 +1419,9 @@ impl Audio {
                 &mut headphone_s16le_scratch,
             );
             for headphones in &self.controller_sinks {
-                lock(headphones).headphones_s16le(&headphone_s16le_scratch);
+                let mut headphones = lock(headphones);
+                headphones.set_headphone_floor_us(self.floor_us);
+                headphones.headphones_s16le(&headphone_s16le_scratch);
             }
         }
         self.headphone_pcm_scratch = headphone_scratch;
@@ -1651,12 +1650,10 @@ impl AudioRenderer for Audio {
         }
         // Before the output: it asks the playout for sound as soon as it is open, and tells it
         // how much it takes at once.
-        self.playout = Some(Arc::new(Mutex::new(Playout::with_sample_rate(
-            decoder,
-            sample_rate,
-            setup.samples_per_frame as usize,
-            0,
-        ))));
+        let mut playout =
+            Playout::with_sample_rate(decoder, sample_rate, setup.samples_per_frame as usize, 0);
+        playout.set_floor_us(self.floor_us);
+        self.playout = Some(Arc::new(Mutex::new(playout)));
         #[cfg(target_vendor = "apple")]
         if self.open_core_audio() {
             return Ok(());
@@ -2505,6 +2502,33 @@ mod drop_tests {
     }
 
     #[test]
+    fn unplugging_controller_headphones_primes_the_first_speaker_packet() {
+        let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+        let mut audio = Audio::new(Shared::new(Arc::new(|| {}), 4), 0, String::new());
+        let spec = SDL_AudioSpec {
+            format: SDL_AUDIO_F32,
+            channels: 2,
+            freq: 48_000,
+        };
+        // SAFETY: both specs live through the call. Audio owns the unbound
+        // stream, so no callback drains the queue between the two packets.
+        audio.stream = unsafe { SDL_CreateAudioStream(&spec, &spec) };
+        assert!(!audio.stream.is_null(), "{}", crate::sdl::error());
+        let mut playout = Playout::new(AudioDecoder::Pcm { channels: 2 }, 5, 480);
+        playout.set_floor_us(120_000);
+        playout.set_external_routed(true);
+        let playout = Arc::new(Mutex::new(playout));
+        // The pad is still registered but the jack is now empty.
+        audio.controller_sinks.push(Arc::default());
+        let packet = [1u8; 240 * 2 * 2];
+        for count in 1..=2 {
+            audio.play_locked(Some(&packet), &playout);
+            // 120 ms + half a packet + one device period, less the first packet.
+            assert_eq!(audio.sink().queued() / 8, 6120 + count * 240);
+        }
+    }
+
+    #[test]
     fn external_route_transitions_clear_once_on_entry_and_stop_only_on_exit() {
         let mut playout = Playout::new(AudioDecoder::Pcm { channels: 2 }, 5, 480);
         let pkt: Vec<u8> = (0..480).flat_map(|_| 8192i16.to_le_bytes()).collect();
@@ -2515,7 +2539,7 @@ mod drop_tests {
 
         // false -> true: clears main sink once, marks playout externally routed without stopping.
         let mut clears = 0usize;
-        apply_external_route_transition(&mut playout, false, true, || clears += 1);
+        apply_external_route_transition(&mut playout, true, || clears += 1);
         assert_eq!(clears, 1);
         assert!(playout.is_external_routed());
 
@@ -2528,7 +2552,7 @@ mod drop_tests {
                     underrun: false,
                 }
             );
-            apply_external_route_transition(&mut playout, true, true, || clears += 1);
+            apply_external_route_transition(&mut playout, true, || clears += 1);
         }
         assert_eq!(
             clears, 1,
@@ -2538,7 +2562,7 @@ mod drop_tests {
         assert!(playout.starve(480, 0).is_empty());
 
         // true -> false: stops playout once so main sink restarts with fresh silence lead.
-        apply_external_route_transition(&mut playout, true, false, || clears += 1);
+        apply_external_route_transition(&mut playout, false, || clears += 1);
         assert_eq!(clears, 1);
         assert!(!playout.is_external_routed());
         assert_eq!(

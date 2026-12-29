@@ -16,7 +16,7 @@ pub(super) fn draw_advanced_sections(
 ) {
     let layered = ctx.layered;
     rows.section(ui, en("Expert"));
-    super::video_sections::draw_codec_rows(ui, s, rows, ctx);
+    super::video_sections::draw_codec_row(ui, s, rows, ctx);
     let local_tools = !layered && !rows.tv;
     let links = &mut *ctx.links;
     let pace_pcs = ctx.pace_pcs;
@@ -77,14 +77,23 @@ pub(super) fn draw_advanced_sections(
             },
         );
     }
+    super::video_sections::draw_color_rows(ui, s, rows);
     setting_row(
         ui,
         s,
         rows,
-        &["native_decoders"],
+        &["native_decoding"],
         "Native decoders",
-        "Uses the built-in hardware decoders instead of FFmpeg where available, and falls back to FFmpeg automatically when a stream cannot use it. Turn this off if playback glitches on your GPU; the change applies from the next stream.",
-        |ui, s| toggle(ui, &mut s.native_decoders),
+        "Automatic picks the decoder that works best here (native VA-API on Linux with the OpenGL renderer after a check, otherwise FFmpeg). On tries native decoders without checking. If the picture stutters or looks wrong, choose Off for the next stream.",
+        |ui, s| {
+            widgets::choice(
+                ui,
+                "native_decoding",
+                &mut s.native_decoding,
+                crate::config::NativeDecoding::ALL,
+                |v| tr(v.label()),
+            )
+        },
     );
     // Linux only, for the whole app: a console or kiosk box draws straight to the display (`kms`).
     if cfg!(target_os = "linux") && local_tools {
@@ -101,6 +110,23 @@ pub(super) fn draw_advanced_sections(
                     "display_output",
                     &mut s.display_output,
                     crate::config::DisplayOutput::ALL,
+                    |v| tr(v.label()),
+                )
+            },
+        );
+        setting_row(
+            ui,
+            s,
+            rows,
+            &["amd_low_latency_decode"],
+            "AMD low-latency decode",
+            "Shortens AMD video decoding slightly, but uses more GPU power and drains battery faster. Automatic keeps it off on devices with a battery and on for desktops; applies on next launch.",
+            |ui, s| {
+                widgets::choice(
+                    ui,
+                    "amd_low_latency_decode",
+                    &mut s.amd_low_latency_decode,
+                    crate::config::AmdLowLatencyDecode::ALL,
                     |v| tr(v.label()),
                 )
             },
@@ -252,7 +278,7 @@ pub(super) fn draw_advanced_sections(
                         egui::TextEdit::singleline(value)
                             .id(field)
                             .password(secret)
-                            .desired_width(280.0)
+                            .desired_width(ui.available_width().min(280.0))
                             .char_limit(200)
                             .font(regular(text::BODY))
                             .hint_text(tr("Not set")),

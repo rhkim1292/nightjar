@@ -64,6 +64,7 @@ fn the_section_key_table_is_what_the_page_draws() {
         microphone: true,
         overlay: true,
         overlay_mode: crate::config::OverlayMode::Compact,
+        client_command_start: "echo hi".into(),
         client_roaming: true,
         dual_screen: true,
         mcp_computer_use_enabled: true,
@@ -87,13 +88,14 @@ fn the_section_key_table_is_what_the_page_draws() {
         "frame_pacing" => !vrr,
         "fractional_vsync" => fractional_vsync_applies(&video_driver()),
         "steamos_dock_vrr_recovery" => cfg!(target_os = "linux"),
-        "renderer" | "display_output" => cfg!(target_os = "linux"),
+        "renderer" | "display_output" | "amd_low_latency_decode" => cfg!(target_os = "linux"),
         "swap_macos_modifiers" => cfg!(any(
             target_os = "macos",
             target_os = "ios",
             target_os = "tvos"
         )),
         "shift_wheel_vertical" | "raw_mouse" => cfg!(target_os = "macos"),
+        "siri_remote_pointer" => cfg!(target_os = "tvos"),
         "graphics_card" => graphics_card_here(),
         other if crate::ui::settings::ios::is_ios_only(other) => cfg!(target_os = "ios"),
         _ => true,
@@ -132,6 +134,35 @@ fn the_section_key_table_is_what_the_page_draws() {
                 .filter(|k| only_here(k, vrr))
                 .collect();
             assert_eq!(drawn, listed, "{section}, VRR {vrr}");
+        }
+    }
+}
+
+#[test]
+fn webos_private_networks_only_offer_the_device_internet_switch() {
+    for internet_play in [true, false] {
+        let mut f = settings_with(Settings {
+            internet_play,
+            ..Settings::default()
+        });
+        f.l.tv = true;
+        let id = f.hosts.list[0].id;
+        f.l.edit_overrides =
+            serde_json::from_value(serde_json::json!({"internet_play": !internet_play})).unwrap();
+        for screen in [Screen::Settings, Screen::HostSettings(id)] {
+            f.l.go(screen);
+            f.l.settings_view.section = "Streaming";
+            open_folds(&mut f);
+            for query in ["", "internet"] {
+                f.l.settings_view.query = query.into();
+                f.settle();
+                assert_eq!(
+                    setting_keys(&f).contains(&"internet_play"),
+                    screen == Screen::Settings,
+                    "{screen:?}, query={query:?}, device={internet_play}"
+                );
+            }
+            f.l.settings_view.query.clear();
         }
     }
 }
@@ -267,6 +298,11 @@ fn the_developer_rows_and_diagnostics_are_in_debug() {
                 );
                 assert_eq!(
                     drawn.contains(&"display_output"),
+                    cfg!(target_os = "linux") && screen == Screen::Settings,
+                    "{drawn:?}"
+                );
+                assert_eq!(
+                    drawn.contains(&"amd_low_latency_decode"),
                     cfg!(target_os = "linux") && screen == Screen::Settings,
                     "{drawn:?}"
                 );
@@ -822,8 +858,8 @@ fn the_controller_rows_open_their_page_and_controllers_is_one_choice() {
     f.settle();
     assert!(
         shows(&f, "Controller Studio")
-            && shows(&f, "Stick dead zone")
-            && shows(&f, "Trigger dead zone")
+            && !shows(&f, "Stick dead zone")
+            && !shows(&f, "Trigger dead zone")
             && shows(&f, "Vibration"),
         "its main rows: {:?}",
         f.drawn
@@ -854,7 +890,9 @@ fn the_controller_rows_open_their_page_and_controllers_is_one_choice() {
     }
     open_folds(&mut f);
     assert!(
-        shows(&f, "Nintendo button layout") && shows(&f, "Stick dead zone"),
+        shows(&f, "Nintendo button layout")
+            && shows(&f, "Stick dead zone")
+            && shows(&f, "Trigger dead zone"),
         "{:?}",
         f.drawn
     );
@@ -870,6 +908,7 @@ fn the_controller_rows_open_their_page_and_controllers_is_one_choice() {
     assert!(
         !shows(&f, "Nintendo button layout")
             && !shows(&f, "Stick dead zone")
+            && !shows(&f, "Trigger dead zone")
             && shows(&f, "Controllers"),
         "{:?}",
         f.drawn
@@ -955,8 +994,7 @@ fn the_controller_editor_keeps_every_key_and_default() {
         [
             "controllers",
             "multi_controller",
-            "deadzone",
-            "trigger_deadzone",
+            "siri_remote_pointer",
             "disable_rumble",
             "rumble_feel",
             "gamepad_menu_combo",
@@ -972,7 +1010,9 @@ fn the_controller_editor_keeps_every_key_and_default() {
             "radial_wheel_slots",
             "stream_menu_buttons",
             "emulated_controller",
+            "deadzone",
             "stick_outer_deadzone",
+            "trigger_deadzone",
             "controller_motion",
             "gyro_button",
             "swap_face_buttons",
@@ -1032,8 +1072,9 @@ fn the_controller_editor_keeps_every_key_and_default() {
     // Controller is its own top-level section with its main rows above the fold; Mouse & keyboard has no controller_editor jump row.
     assert!(
         main_row("mouse_mode")
-            && main_row("deadzone")
-            && main_row("trigger_deadzone")
+            && main_row("disable_rumble")
+            && !main_row("deadzone")
+            && !main_row("trigger_deadzone")
             && main_row("controllers")
             && !main_row("swap_face_buttons")
     );

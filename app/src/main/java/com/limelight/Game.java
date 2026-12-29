@@ -82,7 +82,7 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
         OnGenericMotionListener, OnTouchListener, NvConnectionListener,
         OnSystemUiVisibilityChangeListener, GameGestures, StreamView.InputCallbacks,
         PerfOverlayListener, UsbDriverService.UsbDriverStateListener, View.OnKeyListener,
-        com.limelight.ui.StreamWindow {
+        com.limelight.ui.StreamWindow, com.limelight.binding.input.pad.PadPicturePicker.Host {
     // Each concern of the stream lives in a helper that holds this activity.
     final GameOverlays overlays = new GameOverlays(this);
     final GameKeyboardInput keyboardInput = new GameKeyboardInput(this);
@@ -255,7 +255,8 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     // handling that request, often without an end message, so any termination is expected.
     volatile boolean hostExitRequested;
     volatile boolean foreground;
-    int foregroundGeneration;
+    // A screenshot worker can outlast a pause even when Android retains the same surface.
+    volatile int foregroundGeneration;
     boolean restoreInputAfterMenu;
     final WindowFocusActionQueue windowFocusActions = new WindowFocusActionQueue();
     final Runnable runWindowFocusActions = streamLoops::runWindowFocusActions;
@@ -424,6 +425,7 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     public static final String EXTRA_HOST = "Host";
     public static final String EXTRA_PORT = "Port";
     public static final String EXTRA_HTTPS_PORT = "HttpsPort";
+    static final String EXTRA_SHORTCUT_TITLE = "ShortcutTitle";
     public static final String EXTRA_APP_NAME = "AppName";
     public static final String EXTRA_APP_ID = "AppId";
     public static final String EXTRA_APP_UUID = "AppUuid";
@@ -477,6 +479,7 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
 
     @Override
     public void finish() {
+        com.limelight.ui.UiSoundscape.releaseForStream(this);
         if (stagedExitController.finish()) finishSuper();
     }
 
@@ -616,6 +619,7 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
 
     @Override
     protected void onDestroy() {
+        com.limelight.ui.UiSoundscape.releaseForStream(this);
         com.limelight.ui.UiSoundscape.resumeAfterStream(this);
         com.limelight.binding.input.GyroDiagnosticOverlay.detach(this);
         lifecycle.onDestroy();
@@ -686,6 +690,7 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     @Override
     protected void onStop() {
         super.onStop();
+        com.limelight.ui.UiSoundscape.releaseForStream(this);
         endPlayingWhilePaused();
         if (background.onStop()) return;
         // Home, or the screen going off; a finishing screen has been through finish or is handing off.
@@ -1098,6 +1103,18 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     @Override
     public boolean isDebugOverlay() {
         return overlays.isDebugOverlay();
+    }
+
+    @Override
+    public boolean canPickPadPicture() {
+        return background.canHoldForAppSwitch();
+    }
+
+    @Override
+    public void onPadPicturePicker(boolean open) {
+        // Entering picture-in-picture closes the layout editor and discards its draft.
+        suppressPipRefCount += open ? 1 : -1;
+        videoOutput.updatePipAutoEnter();
     }
 
     @Override

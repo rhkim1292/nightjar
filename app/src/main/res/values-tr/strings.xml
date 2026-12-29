@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">Tam kroma</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">Anında görsel tepki için fare veya sağ çubuk kamera dönüşlerinde son kareyi kaydırır. Bilgisayar desteği gerekir (Dolby Vision ekranlarda HDR10 kullanır).</string>
+    <string name="summary_frame_warp">Kamera dönüşlerini daha hızlı hissettirir. Görüntü, PC’nin sonraki karesi gelmeden önce fare veya çubukla hareket eder. Rubylight her oyunu önce öğrenir, bu yüzden biraz oyundan sonra çalışmaya başlar. Ölçeklemeyi değiştirebilir. Uyumlu bir PC gerekir.</string>
     <string name="title_motion_cover">Kayıp kareleri telafi et</string>
-    <string name="summary_motion_cover">Kareler kaybolduğunda son kare donmak yerine kamerayla birlikte hareket etmeyi sürdürür. Karakterler duruşunu korur ve kenarlar bulanıklaşabilir. Bilgisayar desteği gerekir.</string>
+    <string name="summary_motion_cover">Zayıf Wi-Fi veya mobil bağlantılar için. Bir kare kaybolduğunda görüntü donmak yerine kamerayla birlikte hareket etmeye devam eder. Kenarlar bulanıklaşabilir. Sorunsuz bir bağlantıda hiçbir şey yapmaz. Uyumlu bir PC gerekir.</string>
     <string name="motion_cover_unavailable">“Kayıp kareleri telafi et” bu yayın için kapalı: %1$s</string>
     <string name="motion_cover_replaces_upscaling">“Kayıp kareleri telafi et” görüntüyü yükseltme olmadan çizer.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: kilitli %1$s px/sayım, gecikme %2$s ms, kayma %3$s px (en çok %4$s)</string>
@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">Kumandalar</string>
     <string name="title_checkbox_vibrate_fallback">Titreşim için cihazı titret</string>
     <string name="summary_checkbox_vibrate_fallback">Kumandada titreşim motoru yoksa 1. Oyuncu titreşimi için bu cihazı titretir.</string>
+    <string name="title_checkbox_vibrate_always">Bu cihazı her zaman titret</string>
+    <string name="summary_checkbox_vibrate_always">Kumanda titreşse bile 1. oyuncunun titreşimini burada hisset. Kumandanın motorları zayıfsa veya bozuksa aç.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Cihaz titreşim gücü</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Kumanda yerine bu cihaz titrediğinde titreşimin gücü.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
@@ -357,7 +359,7 @@
     <string name="upscaling_sharpness_value">%%%1$d</string>
     <string name="upscaling_direct">Kapalı (doğrudan çıkış)</string>
     <string name="title_vulkan_render">Vulkan ile işle</string>
-    <string name="summary_vulkan_render">Uyumlu kare oluşturma katmanlarını kullanmak veya ön tamponu denemek için Vulkan’ı açın. Bu, ölçeklendirmeyi kapatır ve gecikmeyi artırabilir.</string>
+    <string name="summary_vulkan_render">Uyumlu kare oluşturma katmanları veya “Doğrudan ekrana” altındaki “En hızlı, görüntü yırtılabilir” için Vulkan’ı açın. Bu, ölçeklendirmeyi kapatır ve gecikmeyi artırabilir.</string>
     <string name="vulkan_render_fallback">Vulkan ile işleme kullanılmıyor. %1$s</string>
     <string name="vulkan_reason_pyrowave">PyroWave videosu bunu kullanmaz.</string>
     <string name="vulkan_reason_api">Android 10 veya üstü gerekir.</string>
@@ -507,6 +509,7 @@
     <string name="summary_hdr_shield_firmware_update">HDR’yi etkinleştirmek için NVIDIA SHIELD Android TV’nizin ürün yazılımını güncelleyin</string>
     <string name="full_range_vulkan_switched">Kod çözücü tam aralığı bıraktı. Siyahlar doğru kalsın diye Vulkan\'a geçildi.</string>
     <string name="full_range_vulkan_unavailable">Bu cihaz renk aralığının tamamını gösteremediğinden karanlık alanlar farklı görünebilir.</string>
+    <string name="launch_warning_split_controllers">İki kontrolcü kullanmak için Nightjar’ın kontrolcü ayarlarında “Ayrı oyuncular” seçeneğini belirleyin ve her oyunda farklı bir kontrolcü seçin.</string>
     <string name="launch_warning_virtual_display_unavailable">Bilgisayarın sanal ekranı kullanılamıyor, bu yüzden bu yayın fiziksel ekranını gösteriyor.</string>
     <string name="launch_warning_virtual_display_disabled_by_client">Bu cihaz bilgisayarın kendi ekranını istedi, bu yüzden yayın sanal ekran kullanmıyor.</string>
     <string name="frame_warp_update_host">Frame Warp kapalı: Nightjar’ın ve bilgisayardaki yayın uygulamasının güncel sürümü gerekiyor.</string>
@@ -551,7 +554,7 @@
     <string name="wake_relay_unreachable">Nightjar uyandırma rölenize (%1$s) ulaşamadı. Açık ve çevrimiçi olduğundan emin olup yeniden deneyin.</string>
     <string name="wake_relay_elsewhere">Uyandırma röleniz (%1$s), %2$s ile aynı ağda olmadığı için onu uyandıramadı.</string>
     <string name="wake_relay_network">Nightjar bu ağda bağlantı açamadı. İnternet bağlantınızı kontrol edip yeniden deneyin.</string>
-    <string name="wake_relay_none">%1$s henüz ev ağınızın dışından uyandırılamıyor. Uzaktan uyandırmak için evde sürekli açık bir bilgisayarda Nightjar’ı açın ve Ayarlar › Yayın bölümünde “Uzaktan uyandırma aktarıcısı” seçeneğini etkinleştirin.</string>
+    <string name="wake_relay_none">%1$s henüz ev ağınızın dışından uyandırılamıyor. Uzaktan uyandırmak için evde sürekli açık bir bilgisayarda veya Android TV’de Nightjar’ı açın ve Ayarlar › Yayın bölümünde “Uzaktan uyandırma rölesi” seçeneğini açın.</string>
     <string name="settings_section_controller">Kumanda</string>
     <string name="controller_editor_summary">Çubuklar, tetikler, titreşim, hareket ve düğmeler</string>
     <string name="controller_settings_menu">Kumanda ayarları</string>
@@ -716,10 +719,8 @@
     <string name="decoder_cpu_warmup_balanced">Dengeli</string>
     <string name="decoder_cpu_warmup_strong">Güçlü</string>
     <string name="decoder_cpu_warmup_sustained">Sürekli (yüksek pil tüketimi)</string>
-    <string name="title_vulkan_front_buffer">Vulkan ön tamponu</string>
-    <string name="summary_vulkan_front_buffer">“Düşük gecikme” ve “Ultra düşük gecikme” modlarında PyroWave veya “Vulkan ile işle” doğrudan ekrandaki görüntüye çizebilir. Görüntüde yırtılma olursa veya bir kare oluşturma katmanı kullanıyorsanız kapatın.</string>
     <string name="vulkan_front_buffer_unavailable">Nightjar bu yayında standart video çıkışını kullanıyor.</string>
-    <string name="vulkan_front_buffer_compression_unconfirmed">GPU sürücüsü kare tamponu sıkıştırmasını etkin bıraktı. Yırtılma çizgisinde bozulmalar görünürse Vulkan ön tamponu ayarını kapatın.</string>
+    <string name="vulkan_front_buffer_compression_unconfirmed">GPU sürücüsü kare tamponu sıkıştırmasını etkin bıraktı. Yırtılma çizgisinde bozulmalar görünürse “Doğrudan ekrana” ayarını “Açık” yapın.</string>
     <string name="title_phase_lock">Ekran faz kilidi</string>
     <string name="summary_phase_lock">Uyumlu bir bilgisayara ekran yenileme zamanlamasını bildirerek karelerin tarama öncesinde ulaşmasını sağlar, gecikmeyi ve takılmayı azaltır. Ekran yenileme zamanlaması kararsız değilse açık bırakın.</string>
     <string name="title_wifi_keepawake">Wi-Fi’ı uyanık tut</string>
@@ -1155,7 +1156,7 @@
     <string name="conn_metered_bitrate">Bu yüzden bit hızı burada daha düşük. Ayarlar’daki “%1$s” bunu değiştirir.</string>
     <string name="pacing_ultra">Ultra düşük gecikme</string>
     <string name="title_frame_generation">Bu cihazda kare üretimi</string>
-    <string name="summary_frame_generation">Ekranın boş kalan yenilemelerini tahmin edilen karelerle doldurur: 60 fps, 120 Hz ekranda ek gecikme olmadan daha akıcı hareket eder. Hızlı sahnelerde küçük hatalar görülebilir; daha fazla grafik gücü ve pil kullanır. “Otomatik”, hareketi bulmanın en hızlı yolunu seçer. Düşük gecikme ile kullanılmaz.</string>
+    <string name="summary_frame_generation">Ekran yayından daha hızlı olduğunda, örneğin 120 Hz ekranda 60 fps değerinde hareketi daha akıcı gösterir. Kontrollerin daha çabuk tepki vermesini sağlamaz. Frame Warp açıkken kendi dönüşlerinizi Frame Warp yumuşatır. Yan adım veya ara sahneler gibi diğer kamera hareketleri daha az akıcı görünebilir. Hızlı sahnelerde küçük hatalar görülebilir ve daha fazla güç kullanır. Biraz gecikme ekleyebilen “Dengeli” kare zamanlamasını gerektirir.</string>
     <string name="frame_generation_unavailable">Kare üretimi bu yayında kapalı: %1$s</string>
     <string name="frame_generation_reason_slow">grafik çipi bunun için çok uzun süre harcıyor</string>
     <string name="frame_generation_reason_search">bu grafik çipinde hiçbir hareket araması çalışmıyor</string>
@@ -1184,4 +1185,13 @@
     <string name="ws_access_full">Tam erişim</string>
     <string name="ws_access_allow">İzin ver</string>
     <string name="ws_access_confirm">Bu bilgisayarda İş için “%1$s” izni verilsin mi?</string>
+    <string name="title_direct_to_screen">Doğrudan ekrana</string>
+    <string name="direct_to_screen_on">Açık (Önerilen)</string>
+    <string name="direct_to_screen_fastest">En hızlı, görüntü yırtılabilir</string>
+    <string name="summary_direct_to_screen">PyroWave her görüntüyü Android’in kuyruğuna koymak yerine doğrudan ekrana verir. “En hızlı, görüntü yırtılabilir”, “Düşük gecikme” ve “Ultra düşük gecikme” modlarında ekrandaki görüntüye çizer; H.264, HEVC ve AV1 bunun için “Vulkan ile işle” ayarını gerektirir. Bir kare oluşturma katmanı çalışmaz olursa “Kapalı” seçin.</string>
+    <string name="title_checkbox_wake_relay">Uzaktan uyandırma rölesi</string>
+    <string name="summary_checkbox_wake_relay">Eşleştirilmiş uzak cihazlarınızın, port yönlendirme olmadan bu TV üzerinden yerel ağdaki uyuyan bilgisayarları uyandırmasına izin verir. Sessiz bir bildirimle arka planda çalışır ve yayın sırasında duraklatılır. Bilgisayarda da “Uzaktan uyandırma rölesi” ve “İnternet üzerinden oyna” seçeneklerini açın ve bu TV için “Ana bilgisayar denetimi” iznini verin.</string>
+    <string name="wake_relay_host_running">Arka planda çalışıyor.</string>
+    <string name="wake_relay_host_paused">Yayın sırasında duraklatıldı.</string>
+    <string name="wake_relay_host_turn_off">Kapat</string>
 </resources>

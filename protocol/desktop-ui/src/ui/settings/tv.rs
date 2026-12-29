@@ -18,7 +18,7 @@ const HIDDEN: &[&str] = &[
     "hdr_calibration",
     "color_lut",
     "prefer_yuv444",
-    "native_decoders",
+    "native_decoding",
     "frame_warp",
     "motion_cover",
     "frame_generation",
@@ -45,6 +45,7 @@ const HIDDEN: &[&str] = &[
     "phase_lock",
     // Mouse & keyboard (Mouse mode, Mouse speed, the side buttons and Send system keys apply on
     // webOS TVs too)
+    "right_drag_camera",
     "pointer_region_lock",
     "scroll_speed",
     "clipboard_sync",
@@ -88,13 +89,16 @@ const HIDDEN: &[&str] = &[
     // Always in front on the TV.
     "mute_on_focus_loss",
     "audio_passthrough",
+    "sound_buffer",
     // Streaming
     "overlay_position",
+    "client_command_start",
+    "client_command_end",
+    "client_command_wait",
     "connection_test",
     "client_roaming",
     "jumbo_frames",
     "wifi_keepawake",
-    "internet_play",
     "wake_on_lan",
     "compact_overlay_device_info",
     "floating_stream_button",
@@ -120,6 +124,7 @@ const HIDDEN: &[&str] = &[
     "graphics_card",
     "renderer",
     "display_output",
+    "amd_low_latency_decode",
     "steamos_dock_vrr_recovery",
     "mcp_troubleshooting_enabled",
     "mcp_computer_use_enabled",
@@ -179,6 +184,9 @@ const APPLE_TV_HIDDEN: &[&str] = &[
     "client_roaming",
     "roaming_metered",
     "floating_stream_button",
+    "client_command_start",
+    "client_command_end",
+    "client_command_wait",
     "input_only_any_host",
     "cursor_shapes",
     // No battery, and the time is the TV's own.
@@ -233,6 +241,13 @@ pub(super) fn audio_channels(tv: bool, saved: AudioChannels) -> AudioChannels {
 /// Whether the app can start with a game: webOS's opens on Home or on the PC list only.
 pub(in crate::ui) fn starts_games(tv: bool) -> bool {
     !tv || cfg!(target_os = "tvos")
+}
+
+/// Rows only an Apple TV draws: no computer, phone or webOS TV has a Siri Remote.
+const APPLE_TV_ONLY: &[&str] = &["siri_remote_pointer"];
+
+pub(super) fn is_apple_tv_only(id: &str) -> bool {
+    APPLE_TV_ONLY.contains(&id)
 }
 
 pub(super) fn hides(id: &str) -> bool {

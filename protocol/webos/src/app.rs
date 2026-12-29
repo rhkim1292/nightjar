@@ -15,9 +15,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
+use nightjar_core::internet::{self, networks};
 use nightjar_core::session::Interrupt;
 use nightjar_core::wol::Wakes;
 use nightjar_desktop_config::config::{MouseMode, Settings, Store};
@@ -28,9 +30,11 @@ use nightjar_desktop_ui::hosts_model::{
 use nightjar_desktop_ui::input_source::InputSource;
 use nightjar_desktop_ui::nav_repeat::NavRepeat;
 use nightjar_desktop_ui::pads_view::PadsView;
+use nightjar_desktop_ui::platform_hooks::{PRIVATE_NETWORKS, PrivateNetworks};
 use nightjar_desktop_ui::ui::{Command, ConnectingView, Launcher};
 use nightjar_policy::hosts::HostReachState;
 use nightjar_policy::http::{App as HostApp, Feature, ServerInfo};
+use nightjar_policy::internet_path::InternetPath;
 
 use crate::hosts::Hosts;
 use crate::keyboard::Keyboard;
@@ -52,6 +56,47 @@ mod tips;
 use input::StreamInputMode;
 pub(crate) use input::background_after;
 use overlay::Overlay;
+
+// Store calls its process-wide hook on reads and saves, including the save on leaving the app.
+static BACKGROUND: AtomicBool = AtomicBool::new(false);
+
+fn memberships_enabled(on: bool) -> bool {
+    on && !BACKGROUND.load(Ordering::Relaxed)
+}
+
+pub(crate) fn internet_play(on: bool) {
+    internet::set_enabled(on);
+    networks::set_enabled(memberships_enabled(on));
+}
+
+fn network_background(background: bool) {
+    if background {
+        nightjar_desktop_ui::platform_hooks::hide_network_login();
+    }
+    BACKGROUND.store(background, Ordering::Relaxed);
+    networks::set_enabled(memberships_enabled(internet::enabled()));
+}
+
+fn open_networks(store: &Store) {
+    // The shared loader gates SDK activation. Keep saved profiles removable on downgrade.
+    if store.is_read_only() {
+        return;
+    }
+    if let Err(error) = networks::init_with_name(store.dir(), Some("LG TV (Nightjar)")) {
+        logf!("could not open private networks: {error}");
+        return;
+    }
+    let _ = PRIVATE_NETWORKS.set(PrivateNetworks {
+        tailscale: networks::available("tailscale"),
+        zerotier: networks::available("zerotier"),
+        configure: networks::configure,
+        remove: networks::remove,
+        status: networks::status,
+        // The TV shows a QR code in the settings panel.
+        sign_in: |_| Err("Could not open the link".into()),
+        login_again: networks::login_again,
+    });
+}
 
 /// Maximum number of ready box-art GPU textures retained in VRAM on the TV before LRU eviction.
 const MAX_COVER_TEXTURES: usize = 56;
@@ -474,7 +519,6 @@ pub struct App<'a> {
     /// Windows virtual keys currently held down on the PC during a stream, released on menu/end.
     held_keys: BTreeSet<u16>,
     /// Mouse buttons currently held down on the PC during a stream, released on menu/end.
-    held_mouse_buttons: BTreeSet<u8>,
     overlay: Overlay,
     /// The size the pointer's positions are measured against, as the PC is told.
     window: (i32, i32),
@@ -549,6 +593,10 @@ impl<'a> App<'a> {
         }
         // Last of what can fail: it starts polling the PCs.
         let hosts = Hosts::open(tx.clone())?;
+        // The recovery dialog has its own event loop. Wait until startup has
+        // succeeded before allowing provider workers to follow the saved switch.
+        open_networks(&store);
+        networks::set_enabled(memberships_enabled(settings.internet_play));
         let mut first_save = Ok(());
         if first_start {
             settings.ui_zoom = crate::settings::tv_zoom_percent();
@@ -611,7 +659,6 @@ impl<'a> App<'a> {
             running: None,
             running_launch: None,
             held_keys: BTreeSet::new(),
-            held_mouse_buttons: BTreeSet::new(),
             overlay: Overlay::default(),
             window: (1920, 1080),
             points_per_pixel: 1.0,
@@ -739,21 +786,7 @@ impl<'a> App<'a> {
             };
             host.record.apply_shared_fields(&snapshot.entry.shared);
             host.record.set_slots(&snapshot.entry.slots());
-            let was_reach = host.reach;
-            host.reach = match snapshot.state {
-                HostReachState::Online => Reach::Online,
-                HostReachState::Offline => Reach::Offline,
-                HostReachState::Unknown => Reach::Unknown,
-            };
-            if was_reach != Reach::Online
-                && host.reach == Reach::Online
-                && !host.art_retry.is_empty()
-            {
-                let now = Instant::now();
-                for at in Arc::make_mut(&mut host.art_retry).values_mut() {
-                    *at = now;
-                }
-            }
+            sync_reach(host, snapshot.state, snapshot.internet_path.as_deref());
             if let Some(info) = &snapshot.server_info {
                 let mut info = info.clone();
                 // What the native API added stays on the serverinfo the poll replaced.
@@ -863,6 +896,7 @@ impl<'a> App<'a> {
             logf!("saving settings failed: {e}");
         }
         self.hosts.shutdown();
+        network_background(true);
     }
 }
 
@@ -871,6 +905,22 @@ fn needs_apps(apps: &Apps, paired_now: bool) -> bool {
         Apps::Loading => false,
         Apps::Loaded(_) => paired_now,
         Apps::NotLoaded | Apps::Failed(_) => true,
+    }
+}
+
+fn sync_reach(host: &mut UiHost, state: HostReachState, path: Option<&str>) {
+    host.path_override = path.and_then(InternetPath::from_key);
+    let was_reach = host.reach;
+    host.reach = match state {
+        HostReachState::Online => Reach::Online,
+        HostReachState::Offline => Reach::Offline,
+        HostReachState::Unknown => Reach::Unknown,
+    };
+    if was_reach != Reach::Online && host.reach == Reach::Online && !host.art_retry.is_empty() {
+        let now = Instant::now();
+        for at in Arc::make_mut(&mut host.art_retry).values_mut() {
+            *at = now;
+        }
     }
 }
 

@@ -48,6 +48,10 @@ final class DualSenseHaptics implements AutoCloseable {
         return !stopped;
     }
 
+    boolean hasMicrophone() {
+        return !stopped && audio.hasMicrophone();
+    }
+
     boolean isPlaybackActive() {
         return playbackActive;
     }
@@ -146,6 +150,11 @@ final class DualSenseHaptics implements AutoCloseable {
         playbackGeneration++;
     }
 
+    /** Clears queued waveform actuator samples without disturbing speaker or headphone audio. */
+    void stopHaptics() {
+        queue.clear();
+    }
+
     void offer(int sequence, byte[] pcm) {
         if (!stopped) queue.offer(sequence, pcm, System.nanoTime());
     }
@@ -155,6 +164,10 @@ final class DualSenseHaptics implements AutoCloseable {
     void speaker(int sequence, byte[] samples, int offset, int length) {
         if (!stopped) speaker.offer(sequence, samples, offset, length, System.nanoTime());
     }
+    void setHeadphoneBufferMs(int bufferMs) {
+        headphones.setFloorMs(bufferMs);
+    }
+
     synchronized void headphones(short[] pcm, int length, float volume) {
         for (int offset = 0; offset < length;) {
             int count = Math.min(480, length - offset) & ~1;
@@ -173,7 +186,7 @@ final class DualSenseHaptics implements AutoCloseable {
                 Microphone sink = microphone;
                 boolean failed = false;
                 if (sink != null) sink.ready(false);
-                if (sink != null && sink.enabled() && sink.start()) {
+                if (sink != null && audio.hasMicrophone() && sink.enabled() && sink.start()) {
                     try (DualSenseUsbMicrophone mic = audio.openMicrophone()) {
                         if (mic != null) {
                             sink.ready(true);
@@ -235,14 +248,19 @@ final class DualSenseHaptics implements AutoCloseable {
             updateTesting(false);
             queue.clear(); speaker.clear(); headphones.clear();
             microphoneWorker.interrupt();
-            boolean interrupted = false;
-            while (microphoneWorker.isAlive()) {
-                try { microphoneWorker.join(); }
-                catch (InterruptedException e) { interrupted = true; }
+            // Return the motors to ordinary rumble before a slow USB release can
+            // outlast the effect that follows the last waveform packet.
+            try {
+                mode.accept(false);
+            } finally {
+                boolean interrupted = false;
+                while (microphoneWorker.isAlive()) {
+                    try { microphoneWorker.join(); }
+                    catch (InterruptedException e) { interrupted = true; }
+                }
+                if (interrupted) Thread.currentThread().interrupt();
+                audio.close();
             }
-            if (interrupted) Thread.currentThread().interrupt();
-            audio.close();
-            mode.accept(false);
         }
     }
 

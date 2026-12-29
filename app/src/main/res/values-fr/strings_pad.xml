@@ -191,4 +191,19 @@
     <string name="pad_preset_history_landscape">Paysage</string>
     <string name="pad_preset_history_portrait">Portrait</string>
     <string name="pad_preset_undo_delete">Annuler la suppression de « %1$s »</string>
+    <string name="pad_group">Groupe de boutons</string>
+    <string name="pad_group_press">Ouvrir un groupe et le fermer après un appui</string>
+    <string name="pad_group_outside">Garder le groupe ouvert jusqu’à un appui en dehors</string>
+    <string name="pad_group_close">Fermer le groupe</string>
+    <string name="pad_picture">Image</string>
+    <string name="pad_picture_choose">Choisir une image</string>
+    <string name="pad_picture_after_stream">Choisissez une image dans l’éditeur de disposition après la diffusion.</string>
+    <string name="pad_picture_warning">Enregistrez d’abord votre disposition. Changer d’application peut arrêter la diffusion.</string>
+    <string name="pad_picture_failed">Impossible d’utiliser cette image. Essayez un fichier JPEG ou PNG plus petit.</string>
+    <string name="pad_picture_full">Plus de place pour les images de boutons.</string>
+    <string name="pad_slider">Curseur</string>
+    <string name="pad_slider_vertical">Curseur vertical</string>
+    <string name="pad_slider_spring">Revenir au repos au relâchement</string>
+    <string name="pad_slider_lt">Gâchette gauche</string>
+    <string name="pad_slider_rt">Gâchette droite</string>
 </resources>

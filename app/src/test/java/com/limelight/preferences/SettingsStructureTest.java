@@ -54,6 +54,22 @@ public class SettingsStructureTest {
         StreamSettings.rememberRail(org.robolectric.RuntimeEnvironment.getApplication(), true);
     }
 
+    private static ActivityController<StreamSettings> settings() {
+        ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class);
+        controller.get().savedPcReader = task -> { };
+        return controller;
+    }
+
+    /** Exercise the preference tree without laying out a window and binding list rows on every change. */
+    static ActivityController<StreamSettings> startPreferences(SettingDevices devices) {
+        ActivityController<StreamSettings> controller = settings();
+        if (devices != null) controller.get().devices = devices;
+        controller.create().start().postCreate(null).resume().postResume();
+        // StreamSettings installs the initial fragment in this callback.
+        controller.get().onAttachedToWindow();
+        return controller;
+    }
+
     static void settle(StreamSettings screen) {
         ShadowLooper.idleMainLooper(150, TimeUnit.MILLISECONDS);
         screen.getFragmentManager().executePendingTransactions();
@@ -124,7 +140,7 @@ public class SettingsStructureTest {
 
     @Test
     public void essentialsEditTheExistingDefaultsAndCustomizationIsSeparate() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings screen = controller.get();
             settle(screen);
             assertNull("a phone opens on the list of sections", screen.section);
@@ -160,7 +176,7 @@ public class SettingsStructureTest {
 
     @Test
     public void searchingEssentialsFindsTheOriginalRowOnceAndClearingReturnsToDefaults() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings screen = controller.get();
             settle(screen);
             PreferenceScreen results = search(screen, "resolution").getPreferenceScreen();
@@ -178,7 +194,7 @@ public class SettingsStructureTest {
     /** Video bitrate and Touch mode wrote their value under the title, the only rows that did. */
     @Test
     public void aRowHoldingOneValueSaysItAtItsEnd() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings screen = controller.get();
             settle(screen);
             screen.showSection("video");
@@ -194,7 +210,7 @@ public class SettingsStructureTest {
 
     @Test
     public void overviewListsTheSectionsInOrder() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings screen = controller.get();
             screen.showSection(null);
             settle(screen);
@@ -215,7 +231,7 @@ public class SettingsStructureTest {
     /** nightjar#44: profiles hold values of every section, so they sit with the presets, not in Video. */
     @Test
     public void profilesSitUnderThePresetsAndOpenTheirScreen() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings screen = controller.get();
             screen.showSection(null);
             settle(screen);
@@ -232,7 +248,7 @@ public class SettingsStructureTest {
 
     @Test
     public void searchFindsTheProfilesAndItsResultOpensThem() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings screen = controller.get();
             settle(screen);
             Preference result = search(screen, screen.getString(R.string.profiles_title))
@@ -246,7 +262,7 @@ public class SettingsStructureTest {
 
     @Test
     public void groupsNeverRepeatTheirSectionTitle() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings screen = controller.get();
             for (String section : StreamSettings.SECTIONS.keySet()) {
                 PreferenceScreen shown = open(screen, section).getPreferenceScreen();
@@ -265,11 +281,11 @@ public class SettingsStructureTest {
     }
 
     @Test
-    public void controllerRowsAreTheControllerSectionAndColourIsDisplay() {
+    public void controllerAndExpertSectionsKeepTuningBehindMore() {
         shadowOf(RuntimeEnvironment.getApplication().getPackageManager())
                 .setSystemFeature(PackageManager.FEATURE_USB_HOST, true);
         touchscreen();
-        try (ActivityController<StreamSettings> activity = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> activity = startPreferences(null)) {
             StreamSettings screen = activity.get();
             PreferenceScreen controls = open(screen, "input").getPreferenceScreen();
             // The main rows in an untitled first group, then the More row (open here), then the groups behind it.
@@ -283,8 +299,10 @@ public class SettingsStructureTest {
             PreferenceScreen controller = open(screen, StreamSettings.CONTROLLER_SECTION).getPreferenceScreen();
             assertEquals(Arrays.asList("category_controller_main", "category_more_controller"), keys(controller).subList(0, 2));
             assertEquals(Arrays.asList(StreamSettings.CONTROLLERS_KEY, "controller_button_mapping", "controller_test",
-                    "seekbar_deadzone", "seekbar_trigger_deadzone", "list_rumble_feel"),
+                    "list_rumble_feel"),
                     keys((PreferenceGroup) controller.getPreference(0)));
+            assertEquals(Arrays.asList("seekbar_deadzone", "seekbar_stick_outer_deadzone", "seekbar_trigger_deadzone"),
+                    keys((PreferenceGroup) controller.findPreference("category_gamepad_settings")).subList(0, 3));
             assertEquals(Arrays.asList("category_controller_main", "category_more_controller", "category_controller_shortcuts",
                     "category_gamepad_settings", "category_stream_menu", "category_usb_controllers"),
                     Arrays.asList(StreamSettings.SECTIONS.get(StreamSettings.CONTROLLER_SECTION)));
@@ -305,14 +323,17 @@ public class SettingsStructureTest {
             // The waveform-to-rumble fallback sits with audio-to-haptics, whose output it outranks (#339).
             PreferenceGroup audio = (PreferenceGroup) open(screen, "audio").findPreference("category_audio_settings");
             assertEquals("checkbox_waveform_rumble_fallback", keys(audio).get(keys(audio).size() - 1));
-            // Expert holds all codec and pixel-format choices together.
-            PreferenceGroup expert = (PreferenceGroup) open(screen, "advanced").findPreference("category_advanced_settings");
-            assertTrue(keys(expert).contains(StreamSettings.SHARP_COLOR_KEY));
-            assertTrue(keys(expert).contains("video_format"));
-            assertNull(open(screen, "display").findPreference("checkbox_yuv444"));
+            // Expert keeps codec up front, with color choices under More.
+            StreamSettings.SettingsFragment display = open(screen, "display");
+            assertNull(display.findPreference("checkbox_yuv444"));
+            assertNull(display.getPreferenceScreen().findPreference(StreamSettings.SHARP_COLOR_KEY));
             PreferenceScreen advanced = open(screen, "advanced").getPreferenceScreen();
             assertEquals("video_format", keys((PreferenceGroup) advanced.getPreference(0)).get(0));
             assertNotNull(advanced.findPreference("more_advanced"));
+            PreferenceGroup compatibility = (PreferenceGroup) advanced.findPreference("category_advanced_compatibility");
+            assertTrue(keys(compatibility).contains(StreamSettings.SHARP_COLOR_KEY));
+            assertTrue(keys(compatibility).contains("checkbox_enable_sdr_10bit"));
+            assertTrue(StreamSettings.foldsInSection(screen, "advanced", HdrFormatChoice.PREF_KEY));
         }
     }
 
@@ -320,7 +341,7 @@ public class SettingsStructureTest {
     @Test
     public void everyControllerShortcutIsInOneGroup() {
         prefs().edit().putBoolean("gamepad_radial_wheel", true).commit();
-        try (ActivityController<StreamSettings> activity = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> activity = startPreferences(null)) {
             PreferenceScreen controller = open(activity.get(), StreamSettings.CONTROLLER_SECTION).getPreferenceScreen();
             PreferenceGroup shortcuts = (PreferenceGroup) controller.findPreference("category_controller_shortcuts");
             assertEquals(Arrays.asList("controller_shortcuts_help", "list_gamepad_menu_combo", "list_guide_menu_hold",
@@ -343,7 +364,7 @@ public class SettingsStructureTest {
 
     @Test
     public void searchNamesTheSectionOnceAndTheGroupWhenThereIsOne() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings screen = controller.get();
             StreamSettings.SettingsFragment results = search(screen, "language");
             assertEquals(screen.getString(R.string.settings_section_app), resultGroup(results, "list_languages").toString());
@@ -371,7 +392,7 @@ public class SettingsStructureTest {
         org.json.JSONArray questions = new org.json.JSONArray(new String(java.nio.file.Files.readAllBytes(
                 java.nio.file.Paths.get("../protocol/policy/search-questions.json")), java.nio.charset.StandardCharsets.UTF_8));
         assertEquals(62, questions.length());
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings.SettingsFragment fragment = open(controller.get(), "video");
             List<String> missed = new ArrayList<>();
             int asked = 0;
@@ -401,7 +422,7 @@ public class SettingsStructureTest {
 
     @Test
     public void aResultSaysWhichOfPeoplesWordsFoundItAndAnEmptySearchOffersPages() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings screen = controller.get();
             Preference pacing = search(screen, "judder").getPreferenceScreen().findPreference("search_result_frame_pacing");
             assertTrue(String.valueOf(pacing.getSummary()).endsWith(screen.getString(R.string.settings_search_also, "judder")));
@@ -413,7 +434,7 @@ public class SettingsStructureTest {
 
     @Test
     public void automaticQualityMinimumsFollowTheMode() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             PreferenceScreen video = open(controller.get(), "video").getPreferenceScreen();
             ListPreference mode = (ListPreference) video.findPreference("adaptive_quality_mode");
             assertEquals("off", mode.getValue());
@@ -435,7 +456,7 @@ public class SettingsStructureTest {
         }
         // A stored mode shows them when the screen opens.
         prefs().edit().putString("adaptive_quality_mode", "detail").commit();
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             assertTrue(open(controller.get(), "video").getPreferenceScreen().findPreference("adaptive_quality_min_fps").isEnabled());
         }
     }
@@ -449,7 +470,7 @@ public class SettingsStructureTest {
     public void mobileDataRowsShowOnlyWithMobileDataOrAValueThatStillActs() {
         // A TV or a Wi-Fi tablet: no mobile data rows, in their sections or in search, and roaming offers no Any network.
         mobileData(false);
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings screen = controller.get();
             assertNull(resultGroup(search(screen, "mobile data"), "list_mobile_bitrate_kbps"));
             ((SearchView) screen.findViewById(R.id.settings_search)).setQuery("", false);
@@ -461,14 +482,14 @@ public class SettingsStructureTest {
         }
         // A value set earlier still acts on a metered Wi-Fi, so it stays to undo it.
         prefs().edit().putString("list_mobile_bitrate_kbps", "10000").putBoolean("checkbox_roaming_metered", true).commit();
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings screen = controller.get();
             assertNotNull(open(screen, "video").getPreferenceScreen().findPreference("list_mobile_bitrate_kbps"));
             assertEquals(3, SwitchPairChoice.ROAMING.offered(screen, prefs()));
         }
         prefs().edit().clear().commit();
         mobileData(true);
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings screen = controller.get();
             assertNotNull(resultGroup(search(screen, "mobile data"), "list_mobile_bitrate_kbps"));
             ((SearchView) screen.findViewById(R.id.settings_search)).setQuery("", false);
@@ -481,7 +502,7 @@ public class SettingsStructureTest {
     @Test
     public void roamingIsOneChoice() {
         mobileData(true);
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             PreferenceScreen streaming = open(controller.get(), "streaming").getPreferenceScreen();
             Preference roaming = streaming.findPreference("checkbox_client_roaming");
             assertEquals(controller.get().getString(R.string.roaming_not_metered), String.valueOf(roaming.getSummary()));
@@ -491,7 +512,7 @@ public class SettingsStructureTest {
 
     @Test
     public void playOverTheInternetIsOnInConnection() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings screen = controller.get();
             assertNotNull(resultGroup(search(screen, "Play over the internet"), "checkbox_internet_play"));
             ((SearchView) screen.findViewById(R.id.settings_search)).setQuery("", false);
@@ -507,7 +528,7 @@ public class SettingsStructureTest {
         shadowOf(RuntimeEnvironment.getApplication().getPackageManager())
                 .setSystemFeature(PackageManager.FEATURE_USB_HOST, true);
         touchscreen();
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             PreferenceScreen controls = open(controller.get(), StreamSettings.CONTROLLER_SECTION).getPreferenceScreen();
             SwitchPreference forwarding = (SwitchPreference) controls.findPreference("checkbox_usb_forwarding");
             assertFalse(forwarding.isChecked());
@@ -521,7 +542,7 @@ public class SettingsStructureTest {
     // Moonlight V+'s clipboard sync is an established feature there: off until asked, but no Experimental label.
     @Test
     public void clipboardSyncIsOffAndShown() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             PreferenceScreen input = open(controller.get(), "input").getPreferenceScreen();
             SwitchPreference sync = (SwitchPreference) input.findPreference("checkbox_clipboard_sync");
             assertFalse(sync.isChecked());
@@ -532,7 +553,7 @@ public class SettingsStructureTest {
 
     @Test
     public void adaptiveRefreshHidesFramePacingAndTheLowerRefreshRate() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             // Rows that do not apply are hidden, not greyed (SettingRules), and come back in place.
             PreferenceScreen display = open(controller.get(), "display").getPreferenceScreen();
             SwitchPreference vrr = (SwitchPreference) display.findPreference("checkbox_vrr");
@@ -552,7 +573,7 @@ public class SettingsStructureTest {
 
     @Test
     public void variableRefreshRateIsASimpleSwitch() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings.SettingsFragment fragment = open(controller.get(), "display");
             assertNull("no row of its own for Real VRR", fragment.findPreference("checkbox_real_vrr"));
             SwitchPreference vrr = (SwitchPreference) fragment.findPreference("checkbox_vrr");
@@ -567,7 +588,7 @@ public class SettingsStructureTest {
 
     @Test
     public void gpuDriverIsHiddenWithoutAnArm64AdrenoOrMaliGpu() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings.SettingsFragment advanced = open(controller.get(), "advanced");
             assertNull(advanced.getPreferenceScreen().findPreference("gpu_driver"));
             assertNull(resultGroup(search(controller.get(), "GPU driver"), "gpu_driver"));
@@ -579,7 +600,7 @@ public class SettingsStructureTest {
             GpuDriverSettingsTest.SupportedDriverStore.class},
             instrumentedPackages = {"com.limelight.nvstream.jni", "com.limelight.binding.video"})
     public void gpuDriverIsShownOnArm64AdrenoAndMaliDevices() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings screen = controller.get();
             Preference driver = open(screen, "advanced").getPreferenceScreen().findPreference("gpu_driver");
             assertNotNull(driver);
@@ -595,7 +616,7 @@ public class SettingsStructureTest {
             instrumentedPackages = {"com.limelight.nvstream.jni", "com.limelight.binding.video"})
     public void maliDeviceShowsCustomGpuDriver() {
         org.robolectric.shadows.ShadowBuild.setSupportedAbis(new String[] {"arm64-v8a"});
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = startPreferences(null)) {
             StreamSettings screen = controller.get();
             PreferenceScreen advanced = open(screen, "advanced").getPreferenceScreen();
             assertNotNull("Custom GPU driver row must show on arm64 Mali devices",
@@ -606,7 +627,7 @@ public class SettingsStructureTest {
     @Test
     public void switchRowsShowNoOnOffTextAndDisabledRowsLookDisabled() {
         touchscreen();
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = settings().setup()) {
             StreamSettings screen = controller.get();
             StreamSettings.SettingsFragment display = open(screen, "display");
             FrameLayout parent = new FrameLayout(screen);
@@ -649,7 +670,7 @@ public class SettingsStructureTest {
 
     @Test
     public void resetAsksWithADestructiveConfirmation() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = settings().setup()) {
             StreamSettings screen = controller.get();
             Preference reset = open(screen, "app").findPreference("reset_all");
             reset.getOnPreferenceClickListener().onPreferenceClick(reset);
@@ -667,7 +688,7 @@ public class SettingsStructureTest {
 
     @Test
     public void helpOpensTheBundledPage() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = settings().setup()) {
             StreamSettings screen = controller.get();
             Preference help = open(screen, "app").findPreference("help");
             help.getOnPreferenceClickListener().onPreferenceClick(help);
@@ -682,7 +703,7 @@ public class SettingsStructureTest {
         for (String feature : new String[] {"", PackageManager.FEATURE_LEANBACK, "amazon.hardware.fire_tv"}) {
             boolean tv = !feature.isEmpty();
             shadowOf(RuntimeEnvironment.getApplication().getPackageManager()).setSystemFeature(feature, tv);
-            try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+            try (ActivityController<StreamSettings> controller = settings().setup()) {
                 StreamSettings.SettingsFragment fragment = open(controller.get(), "advanced");
                 controller.get().hasMediaTekDecoder = true;
                 android.preference.ListPreference list = (android.preference.ListPreference)
@@ -712,7 +733,7 @@ public class SettingsStructureTest {
         shadowOf(vibrator).setHasVibrator(true);
         shadowOf(RuntimeEnvironment.getApplication().getPackageManager())
                 .setSystemFeature(PackageManager.FEATURE_LEANBACK, false);
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = settings().setup()) {
             PreferenceScreen prefs = open(controller.get(), StreamSettings.CONTROLLER_SECTION).getPreferenceScreen();
             assertNotNull(prefs.findPreference(PreferenceConfiguration.STEAM_HAPTICS_TARGET_PREF_STRING));
         }
@@ -720,7 +741,7 @@ public class SettingsStructureTest {
         // Android TV: hidden.
         shadowOf(RuntimeEnvironment.getApplication().getPackageManager())
                 .setSystemFeature(PackageManager.FEATURE_LEANBACK, true);
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = settings().setup()) {
             PreferenceScreen prefs = open(controller.get(), StreamSettings.CONTROLLER_SECTION).getPreferenceScreen();
             assertNull(prefs.findPreference(PreferenceConfiguration.STEAM_HAPTICS_TARGET_PREF_STRING));
         } finally {
@@ -730,7 +751,7 @@ public class SettingsStructureTest {
 
         // Device without vibrator: hidden.
         shadowOf(vibrator).setHasVibrator(false);
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = settings().setup()) {
             PreferenceScreen prefs = open(controller.get(), StreamSettings.CONTROLLER_SECTION).getPreferenceScreen();
             assertNull(prefs.findPreference(PreferenceConfiguration.STEAM_HAPTICS_TARGET_PREF_STRING));
         } finally {
@@ -740,7 +761,7 @@ public class SettingsStructureTest {
 
     @Test
     public void touchModeHelpKeepsThePickerOpen() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = settings().setup()) {
             StreamSettings screen = controller.get();
             Preference touch = open(screen, "input").findPreference("touch_mode");
             assertEquals(screen.getResources().getStringArray(R.array.stream_touch_modes)[0], touch.getSummary().toString());
@@ -762,7 +783,7 @@ public class SettingsStructureTest {
     @Test
     public void aSwitchHasTheButtonExactlyWhereItsLineLeavesSomethingOut() {
         touchscreen();
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+        try (ActivityController<StreamSettings> controller = settings().setup()) {
             StreamSettings screen = controller.get();
             FrameLayout parent = new FrameLayout(screen);
             int plain = 0, more = 0;

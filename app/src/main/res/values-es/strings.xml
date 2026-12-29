@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">Croma completo</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">Desplaza el último fotograma al girar la cámara con el ratón o el stick derecho para una respuesta visual instantánea. Requiere soporte en el PC (usa HDR10 en pantallas Dolby Vision).</string>
+    <string name="summary_frame_warp">Hace que los giros de cámara se sientan más rápidos. La imagen se mueve con el ratón o el stick antes de que llegue el siguiente fotograma del PC. Rubylight aprende primero cada juego, así que empieza a funcionar tras un poco de juego. Puede sustituir el escalado. Requiere un PC compatible.</string>
     <string name="title_motion_cover">Suavizar fotogramas perdidos</string>
-    <string name="summary_motion_cover">Cuando se pierden fotogramas, el último sigue moviéndose con la cámara en lugar de congelarse. Los personajes mantienen su postura y los bordes pueden verse borrosos. Requiere soporte en el PC.</string>
+    <string name="summary_motion_cover">Para conexiones Wi-Fi o móviles débiles. Cuando se pierde un fotograma, la imagen sigue moviéndose con la cámara en lugar de congelarse. Los bordes pueden verse borrosos. No hace nada con una conexión limpia. Requiere un PC compatible.</string>
     <string name="motion_cover_unavailable">«Suavizar fotogramas perdidos» está desactivado en esta transmisión: %1$s</string>
     <string name="motion_cover_replaces_upscaling">«Suavizar fotogramas perdidos» dibuja la imagen sin escalado.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: fijado %1$s px/cuenta, retraso %2$s ms, desplazamiento %3$s px (pico %4$s)</string>
@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">Mandos</string>
     <string name="title_checkbox_vibrate_fallback">Vibrar el dispositivo para la vibración</string>
     <string name="summary_checkbox_vibrate_fallback">Hace vibrar este dispositivo con la vibración del Jugador 1 cuando el mando no tiene motores de vibración.</string>
+    <string name="title_checkbox_vibrate_always">Vibrar siempre en este dispositivo</string>
+    <string name="summary_checkbox_vibrate_always">Siente aquí la vibración del jugador 1 aunque vibre el mando. Activa esta opción si los motores del mando son débiles o están averiados.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Intensidad de vibración del dispositivo</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Intensidad de la vibración de respaldo del dispositivo.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
@@ -357,7 +359,7 @@
     <string name="upscaling_sharpness_value">%1$d %%</string>
     <string name="upscaling_direct">Desactivado (salida directa)</string>
     <string name="title_vulkan_render">Renderizar con Vulkan</string>
-    <string name="summary_vulkan_render">Usa Vulkan para las superposiciones de generación de fotogramas compatibles o para probar el búfer frontal. Desactiva el escalado y puede aumentar la latencia.</string>
+    <string name="summary_vulkan_render">Usa Vulkan para las superposiciones de generación de fotogramas compatibles o para «Lo más rápido, puede haber desgarros» en «Directo a la pantalla». Desactiva el escalado y puede aumentar la latencia.</string>
     <string name="vulkan_render_fallback">No se usa el renderizado con Vulkan. %1$s</string>
     <string name="vulkan_reason_pyrowave">El vídeo PyroWave no lo usa.</string>
     <string name="vulkan_reason_api">Requiere Android 10 o posterior.</string>
@@ -507,6 +509,7 @@
     <string name="summary_hdr_shield_firmware_update">Actualiza el firmware de tu NVIDIA SHIELD Android TV para activar HDR</string>
     <string name="full_range_vulkan_switched">El decodificador descartó el rango completo. Cambiado a Vulkan para corregir los negros.</string>
     <string name="full_range_vulkan_unavailable">Este dispositivo no muestra toda la gama de colores, así que las zonas oscuras pueden verse distintas.</string>
+    <string name="launch_warning_split_controllers">Para usar dos mandos, elige «Jugadores separados» en los ajustes de mandos de Nightjar y selecciona un mando distinto en cada juego.</string>
     <string name="launch_warning_virtual_display_unavailable">La pantalla virtual del PC no está disponible, así que esta transmisión muestra su pantalla física.</string>
     <string name="launch_warning_virtual_display_disabled_by_client">Este dispositivo pidió la pantalla propia del PC, así que la transmisión no usa una pantalla virtual.</string>
     <string name="frame_warp_update_host">Frame Warp está desactivado: necesita la versión actual de Nightjar y de la aplicación de transmisión del PC.</string>
@@ -551,7 +554,7 @@
     <string name="wake_relay_unreachable">Nightjar no pudo comunicarse con tu relé de activación (%1$s). Comprueba que esté encendido y conectado y vuelve a intentarlo.</string>
     <string name="wake_relay_elsewhere">Tu relé de activación (%1$s) no está en la misma red que %2$s, así que no pudo activarlo.</string>
     <string name="wake_relay_network">Nightjar no pudo abrir una conexión en esta red. Comprueba tu conexión a internet y vuelve a intentarlo.</string>
-    <string name="wake_relay_none">Aún no se puede activar %1$s desde fuera de tu red doméstica. Para activarlo a distancia, abre Nightjar en un ordenador de casa siempre encendido y activa «Repetidor de encendido remoto» en Ajustes › Transmisión.</string>
+    <string name="wake_relay_none">Aún no se puede activar %1$s desde fuera de tu red doméstica. Para activarlo a distancia, abre Nightjar en un ordenador o Android TV de casa siempre encendido y activa «Relé de activación remoto» en Ajustes › Transmisión.</string>
     <string name="settings_section_controller">Mando</string>
     <string name="controller_editor_summary">Sticks, gatillos, vibración, movimiento y botones</string>
     <string name="controller_settings_menu">Ajustes del mando</string>
@@ -716,10 +719,8 @@
     <string name="decoder_cpu_warmup_balanced">Equilibrado</string>
     <string name="decoder_cpu_warmup_strong">Fuerte</string>
     <string name="decoder_cpu_warmup_sustained">Continuo (alto consumo de batería)</string>
-    <string name="title_vulkan_front_buffer">Búfer frontal de Vulkan</string>
-    <string name="summary_vulkan_front_buffer">En «Baja latencia» y «Latencia ultrabaja», PyroWave o «Renderizar con Vulkan» dibujan directamente en la imagen visible. Desactívalo si ves desgarros en la imagen o usas una superposición de generación de fotogramas.</string>
     <string name="vulkan_front_buffer_unavailable">Nightjar usa la salida de vídeo estándar para esta transmisión.</string>
-    <string name="vulkan_front_buffer_compression_unconfirmed">El controlador de GPU mantuvo activa la compresión del búfer de imagen. Desactiva Búfer frontal de Vulkan si aparecen artefactos en la línea de corte.</string>
+    <string name="vulkan_front_buffer_compression_unconfirmed">El controlador de GPU mantuvo activa la compresión del búfer de imagen. Pon «Directo a la pantalla» en «Activado» si aparecen artefactos en la línea de corte.</string>
     <string name="title_phase_lock">Bloqueo de fase de pantalla</string>
     <string name="summary_phase_lock">Envía la sincronización de refresco de la pantalla a un PC compatible para que los fotogramas lleguen justo antes del barrido, reduciendo la latencia y los tirones. Déjalo activado salvo que el refresco de la pantalla sea inestable.</string>
     <string name="title_wifi_keepawake">Mantener la Wi-Fi activa</string>
@@ -1155,7 +1156,7 @@
     <string name="conn_metered_bitrate">Por eso la tasa de bits es más baja aquí. «%1$s» en Ajustes lo cambia.</string>
     <string name="pacing_ultra">Latencia ultrabaja</string>
     <string name="title_frame_generation">Generación de fotogramas en este dispositivo</string>
-    <string name="summary_frame_generation">Llena los refrescos libres de la pantalla con fotogramas predichos: 60 fps se mueven con más fluidez en una pantalla de 120 Hz, sin retraso añadido. Las escenas rápidas pueden mostrar pequeños errores, y consume más potencia gráfica y batería. «Automático» elige la forma más rápida de detectar el movimiento. No se usa con Baja latencia.</string>
+    <string name="summary_frame_generation">Hace que el movimiento sea más fluido cuando la pantalla es más rápida que la transmisión, como 60 fps en 120 Hz. No hace que los controles respondan antes. Con Frame Warp activado, tus propios giros los suaviza Frame Warp. Otros movimientos de cámara, como desplazarse de lado o las cinemáticas, pueden verse menos fluidos. Las escenas rápidas pueden mostrar pequeños errores y consume más energía. Requiere el ritmo de fotogramas «Equilibrado», que puede añadir algo de retraso.</string>
     <string name="frame_generation_unavailable">La generación de fotogramas está desactivada en esta transmisión: %1$s</string>
     <string name="frame_generation_reason_slow">el chip gráfico tarda demasiado</string>
     <string name="frame_generation_reason_search">ninguna búsqueda de movimiento funciona en este chip gráfico</string>
@@ -1184,4 +1185,13 @@
     <string name="ws_access_full">Acceso completo</string>
     <string name="ws_access_allow">Permitir</string>
     <string name="ws_access_confirm">¿Permitir «%1$s» para Trabajo en este PC?</string>
+    <string name="title_direct_to_screen">Directo a la pantalla</string>
+    <string name="direct_to_screen_on">Activado (Recomendado)</string>
+    <string name="direct_to_screen_fastest">Lo más rápido, puede haber desgarros</string>
+    <string name="summary_direct_to_screen">PyroWave envía cada imagen directamente a la pantalla en lugar de ponerla en la cola de Android. «Lo más rápido, puede haber desgarros» dibuja en la imagen visible con «Baja latencia» y «Latencia ultrabaja»; H.264, HEVC y AV1 necesitan para ello «Renderizar con Vulkan». Elige «Desactivado» si deja de funcionar una superposición de generación de fotogramas.</string>
+    <string name="title_checkbox_wake_relay">Relé de activación remoto</string>
+    <string name="summary_checkbox_wake_relay">Permite que tus dispositivos remotos vinculados activen PC suspendidos de esta red local a través de este televisor sin abrir puertos. Se ejecuta en segundo plano con una notificación silenciosa y se pausa durante la transmisión. En el PC, activa también Relé de activación remoto y Jugar por internet, y permite Control del PC para este televisor.</string>
+    <string name="wake_relay_host_running">Se ejecuta en segundo plano.</string>
+    <string name="wake_relay_host_paused">En pausa mientras transmites.</string>
+    <string name="wake_relay_host_turn_off">Desactivar</string>
 </resources>

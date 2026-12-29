@@ -224,6 +224,55 @@ impl PyroWaveDecoder {
     }
 }
 
+/// "Native decoders" in Video. Automatic uses FFmpeg on Windows. On Linux it tries
+/// VA-API after checking the codec once per GPU and driver version. On tries every
+/// eligible native decoder without the check. Off and fallback use FFmpeg.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NativeDecoding {
+    #[default]
+    Automatic,
+    On,
+    Off,
+}
+
+impl NativeDecoding {
+    pub const ALL: [Self; 3] = [Self::Automatic, Self::On, Self::Off];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Automatic => labels::AUTOMATIC,
+            Self::On => labels::ON,
+            Self::Off => labels::OFF,
+        }
+    }
+}
+
+/// Whether Nightjar asks AMD's Linux Mesa drivers for low-latency VCN decoding (`lowlatencydec`
+/// in `AMD_DEBUG` and `RADV_PERFTEST`), read at process start before Mesa loads. `Automatic`
+/// leaves it off when a system battery is present (avoiding ~4 W of extra APU power from pinning
+/// memory clocks on handhelds and laptops) and turns it on for plugged-in desktops without a
+/// battery; `On` and `Off` override that choice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AmdLowLatencyDecode {
+    #[default]
+    Automatic,
+    On,
+    Off,
+}
+
+impl AmdLowLatencyDecode {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // the menu is drawn only on Linux
+    pub const ALL: [Self; 3] = [Self::Automatic, Self::On, Self::Off];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Automatic => labels::AUTOMATIC,
+            Self::On => labels::ON,
+            Self::Off => labels::OFF,
+        }
+    }
+}
+
 /// What draws the window on Linux (Windows always draws with Direct3D 11). `Auto` starts on OpenGL,
 /// where VAAPI pictures arrive zero-copy (`dmabuf`), unless a saved setting needs SDL's "gpu"
 /// renderer, and moves to it when a stream needs it (`handheld::renderer_switch`); `OpenGl` never

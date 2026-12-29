@@ -1036,24 +1036,41 @@ fn resolution_offers_native_aspect_scales_and_windowed_launcher_saves_live() {
     f.settle();
     assert!(shows(&f, "Windowed launcher"), "{:?}", f.drawn);
     let before = f.l.settings.windowed_launcher;
+    click_live_switch(&mut f, "Windowed launcher");
+    assert_eq!(f.l.settings.windowed_launcher, !before);
+}
+
+#[test]
+fn private_networks_see_internet_play_changes_before_leaving_settings() {
+    let mut f = settings_read_with(Settings::default());
+    f.l.settings_view.section = "Streaming";
+    open_folds(&mut f);
+    for _ in 0..2 {
+        f.settle();
+        let before = f.l.settings.internet_play;
+        click_live_switch(&mut f, "Play over the internet");
+        assert_eq!(f.l.settings.internet_play, !before);
+    }
+}
+
+fn click_live_switch(f: &mut Frames, label: &str) {
     let bounds = f
         .access
         .as_ref()
         .expect("AccessKit is on")
         .nodes
         .iter()
-        .find(|(_, n)| n.label() == Some("Windowed launcher") && n.toggled().is_some())
+        .find(|(_, n)| n.label() == Some(label) && n.toggled().is_some())
         .map(|(_, n)| n.bounds().expect("laid out"))
-        .expect("the Windowed launcher switch");
+        .unwrap_or_else(|| panic!("missing switch: {label}"));
     let at = Pos2::new(
         ((bounds.x0 + bounds.x1) / 2.0) as f32,
         ((bounds.y0 + bounds.y1) / 2.0) as f32,
     );
     let commands = f.click_at(at, egui::PointerButton::Primary);
-    assert_eq!(f.l.settings.windowed_launcher, !before);
     assert!(
         commands.iter().any(|c| matches!(c, Command::SaveSettings)),
-        "toggling Windowed launcher saves live ({} commands)",
+        "toggling {label} saves live ({} commands)",
         commands.len()
     );
 }
@@ -1099,12 +1116,13 @@ fn row_counts_at_defaults() {
 /// At defaults, including Quick settings' borrowed rows with every fold open.
 /// SteamGridDB setup and the IGDB client ID are now shown only on request or for saved accounts.
 /// Each platform lists only the rows its build can use, so the number is its own: Linux has the
-/// renderer and display output, Windows the updates, and macOS three for its keyboard, wheel and
-/// mouse, but no Fractional V-Sync.
+/// renderer, display output and AMD low-latency decode, Windows the updates, and macOS three for
+/// its keyboard, wheel and mouse, but no Fractional V-Sync. Three came with "Sound buffer" and the
+/// commands on this computer; "Wait until finished" shows once a Start command is set.
 const ROWS_AT_DEFAULTS: usize = if cfg!(any(target_os = "macos", windows)) {
-    131
+    135
 } else {
-    132
+    137
 };
 
 /// Debug is listed only with "Show debug settings", while one of its settings is changed, while it

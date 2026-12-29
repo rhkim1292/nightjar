@@ -332,6 +332,9 @@ pub enum VideoSignal {
 /// Receives the receiver's output. Calls happen inside [`VideoReceiver::receive`] and the
 /// decoder feedback methods.
 pub trait VideoSink {
+    /// The first accepted packet of a block, before any early chunks or complete frame.
+    /// Several blocks can belong to one frame. The timestamp is the raw 90 kHz RTP clock.
+    fn incoming_frame(&mut self, _frame: u32, _rtp_timestamp: u32) {}
     /// Takes a completed frame, or hands it back when the decode queue is full. A full queue
     /// makes the receiver call [`VideoSink::flush_frames`], drop its state and request a key
     /// frame, as the C core does when its 15-frame queue overflows.
@@ -766,22 +769,27 @@ impl VideoReceiver {
             let packet = self.lookahead.pop_front().expect("checked non-empty");
             self.submit_packet(packet, now_us, sink);
         }
-        if last {
-            // Give datagrams stamped exactly at the deadline priority over the timer.
-            self.predict_loss(now_us, REORDER_GRACE_US + u64::from(!idle), sink);
-        }
-        false
+        // Give datagrams stamped exactly at the deadline priority over the timer.
+        last && self.expire_gaps(now_us, REORDER_GRACE_US + u64::from(!idle), sink)
     }
 
-    fn predict_loss(&mut self, now_us: u64, grace_us: u64, sink: &mut impl VideoSink) {
+    /// Whether a frame ended here: packets behind it no longer have to wait for it.
+    fn expire_gaps(&mut self, now_us: u64, grace_us: u64, sink: &mut impl VideoSink) -> bool {
         let mut io = Io {
             sink,
             pools: &mut self.pools,
             stats: &mut self.stats,
             now_us,
         };
+        if self
+            .queue
+            .finish_overdue_records(&mut self.depacketizer, &mut io, grace_us)
+        {
+            return true;
+        }
         self.queue
             .predict_loss(&mut self.depacketizer, &mut io, grace_us);
+        false
     }
 
     pub(crate) fn can_decrypt_in_slot(&self) -> bool {
@@ -1138,6 +1146,9 @@ impl VideoReceiver {
             gf16.has_seq = false;
             gf16.fast_seq_path = false;
             io.stats.newest_frame = frame_index;
+            if pushed.is_ok() {
+                io.sink.incoming_frame(frame_index, gf16.rtp_timestamp);
+            }
             io.sink
                 .signal(VideoSignal::FrameSeen { frame: frame_index });
         }

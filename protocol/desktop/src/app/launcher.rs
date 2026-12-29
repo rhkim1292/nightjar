@@ -192,9 +192,9 @@ pub(crate) fn drain_work_intents(
     work.drain_intents(launcher, hosts, client_display)
 }
 
-/// Whether the pass egui asked for, `wait` from now, belongs to this turn of the loop. iPhone Duo's and
-/// Apple TV's turns come `once_per_refresh`, and each looks a moment earlier after the last pass than a whole
-/// `frame`: held to the full frame it would skip to the next turn at random, and a page coasting
+/// Whether the pass egui asked for, `wait` from now, belongs to this turn of the loop. On iPhone,
+/// iPad and Apple TV the turns come `once_per_refresh`, and each looks a moment earlier after the last pass
+/// than a whole `frame`: held to the full frame it would skip to the next turn at random, and a page coasting
 /// after a flick moved by one and two refreshes in turn, which shook. There less than half a frame
 /// early is now.
 fn repaint_is_due(wait: Duration, frame: Duration, once_per_refresh: bool) -> bool {
@@ -297,9 +297,9 @@ pub(crate) fn refreshes_hdr_display(kind: SDL_EventType) -> bool {
 }
 
 impl App {
-    /// Keeps the screen at its full refresh rate in a stream above 60 fps. iPhone Duo: also while a
-    /// page is under a finger, coasts or animates (the launcher drew within the last moment), and in
-    /// any stream without a display link of its own. Lets it rest while the home screen stands still.
+    /// Keeps the screen at its full refresh rate in a stream above 60 fps, and while a page is under a
+    /// finger, coasts or animates (the launcher drew within the last moment). iPhone Duo: also in any
+    /// stream without a display link of its own. Lets it rest while the home screen stands still.
     #[cfg(target_os = "ios")]
     pub(crate) fn pace_display(&self) {
         let ms_ago = |at: Option<Instant>| at.map(|at| at.elapsed().as_millis() as u64);
@@ -311,14 +311,22 @@ impl App {
         };
         ios_bridge::rest_display(home.rests());
         let duo = ios_bridge::known_foldable();
-        let moving = duo
-            && LAUNCHER_DREW
-                .with(Cell::get)
-                .is_some_and(|drew| drew.elapsed() < Duration::from_millis(500));
+        let moving = LAUNCHER_DREW
+            .with(Cell::get)
+            .is_some_and(|drew| drew.elapsed() < Duration::from_millis(500));
         let streaming = self.streaming.as_ref().is_some_and(|(streaming, _)| {
             streaming.needs_full_rate() || (duo && !streaming.asks_for_full_rate())
         });
         ios_bridge::hold_full_rate(streaming || moving);
+    }
+
+    /// In a stream iOS wants a swipe from the screen's edge twice before it leaves the app, so that a
+    /// finger in the game does not. In the launcher the first swipe up goes to the Home Screen.
+    #[cfg(target_os = "ios")]
+    pub(crate) fn hold_edge_swipes(&self) {
+        let hold = if self.streaming.is_some() { c"2" } else { c"0" };
+        // SDL asks iOS again only when the value changes.
+        sdl::set_hint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, hold);
     }
 
     /// Asks iOS for a connected monitor while a stream starts (`Streaming::follow_monitor` does while
@@ -337,8 +345,26 @@ impl App {
         }
     }
 
-    /// Refreshes `launcher.hdr_display` from the single-source-of-truth display HDR probe.
     pub(crate) fn refresh_hdr_display(&mut self) {
+        self.sync_settings_display(true);
+    }
+
+    /// Check before and after navigation. Only entry and display events
+    /// need the window's current size, scale and HDR capabilities.
+    fn sync_settings_display(&mut self, changed: bool) {
+        let refreshed = ui::viewport_scale::sync_settings_display(
+            &self.gui.ctx,
+            self.launcher.screen,
+            &mut self.hdr_probed_for_settings,
+            changed,
+            || {
+                (!self.launcher.tv && !cfg!(target_os = "ios"))
+                    .then(|| Gui::overlay_screen(self.window, Scale::of(self.window)))
+            },
+        );
+        if !changed && !refreshed {
+            return;
+        }
         let capable = sdl::display_hdr_capable(self.window, self.renderer);
         if self.launcher.hdr_display != capable {
             self.launcher.hdr_display = capable;
@@ -738,6 +764,9 @@ impl App {
     }
 
     pub(super) fn handle_launcher_event(&mut self, event: &SDL_Event) {
+        if cfg!(target_os = "tvos") && nightjar_desktop_media::siri_remote::pointer_select(event) {
+            return;
+        }
         if self.work.handle_sdl_event(event) {
             self.drain_work_agent_action();
             self.window_changed = true;
@@ -827,6 +856,8 @@ impl App {
         }
         // SAFETY: reading the event type.
         let kind = SDL_EventType(unsafe { event.r#type });
+        // A pointer that only moves takes no ring from the keys.
+        self.launcher.clicked |= kind == SDL_EVENT_MOUSE_BUTTON_DOWN;
         self.note_gamepad_activity(event);
         self.note_render_device(kind);
         self.note_display_colors(kind);
@@ -839,6 +870,9 @@ impl App {
             && (kind == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || another_display(kind))
         {
             window_place::set_minimum_size(self.window);
+            if kind == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED && self.hdr_probed_for_settings {
+                self.refresh_hdr_display();
+            }
         }
         if another_display(kind) {
             self.gui.set_refresh(display_of(self.window).refresh_hz);
@@ -1818,7 +1852,14 @@ impl App {
                 self.attempts.is_busy(),
                 teardown_pending,
             ));
-        let work_state_changed = self.work.poll_runtime_with_launcher(&mut self.launcher);
+        let ui_feedback = &mut self.ui_feedback;
+        let work_state_changed =
+            self.work
+                .poll_runtime_with_launcher_suspending(&mut self.launcher, &mut || {
+                    if ui_feedback::ISOLATE_WORK_AUDIO {
+                        ui_feedback.suspend_for_stream();
+                    }
+                });
         if work_state_changed {
             state_changed = true;
         }
@@ -1937,12 +1978,12 @@ impl App {
             }
             return;
         }
+        let once_per_refresh = cfg!(any(target_os = "ios", target_os = "tvos"));
         let repaint_due = animations_seen_now && {
             let frame = Duration::from_secs_f32(1.0 / display_of(self.window).refresh_hz.max(30.0));
-            self.gui.repaint_in(frame).is_some_and(|wait| {
-                let once_per_refresh = cfg!(target_os = "tvos") || ios_bridge::known_foldable();
-                repaint_is_due(wait, frame, once_per_refresh)
-            })
+            self.gui
+                .repaint_in(frame)
+                .is_some_and(|wait| repaint_is_due(wait, frame, once_per_refresh))
         };
         if !should_run_launcher_ui(LauncherUiGate {
             shown: shown_now,
@@ -2051,14 +2092,7 @@ impl App {
             });
         #[cfg(feature = "demo-library")]
         let demo_scrolling = self.demo_scrolling();
-        if self.launcher.screen == Screen::Settings {
-            if !self.hdr_probed_for_settings {
-                self.refresh_hdr_display();
-                self.hdr_probed_for_settings = true;
-            }
-        } else {
-            self.hdr_probed_for_settings = false;
-        }
+        self.sync_settings_display(false);
         // Sync the HDR calibration swapchain BEFORE `gui.run` so any renderer recreation
         // (and its egui font-atlas rebuild) happens before building the frame's UI output,
         // never between `gui.run` and `paint_if_changed`.
@@ -2122,15 +2156,12 @@ impl App {
             self.gui.set_over_video(true);
         }
         let ui_renderer = kms_cal_renderer.unwrap_or(self.renderer);
-        let mut mobile = startup::mobile_context(
+        let mobile = startup::mobile_context(
             self.window,
             self.gui.ctx.zoom_factor(),
             launcher.settings.duo_rail_right,
         );
-        if let Some(duo) = mobile.duo.as_mut() {
-            duo.finger = launcher.input_source == crate::input_source::InputSource::None;
-        }
-        ui::safe_area::set_mobile_context(&self.gui.ctx, mobile);
+        launcher.set_pointer_context(&self.gui.ctx, mobile);
         ui::feedback_hook::set_sounds_enabled(&self.gui.ctx, launcher.settings.ui_sounds);
         self.gui.apply_launcher_nav(launcher);
         // The same as the gate above, which drops the frames a fade would ask for.
@@ -2167,7 +2198,12 @@ impl App {
                     | Command::PauseAndPlay
             )
         });
-        let sounds_enabled = self.launcher.settings.ui_sounds && !launching_stream;
+        let work_audio_suppresses = ui_feedback::work_audio_suppresses_interface_sounds(
+            ui_feedback::ISOLATE_WORK_AUDIO,
+            self.work.playback_audio_active(),
+        );
+        let sounds_enabled =
+            self.launcher.settings.ui_sounds && !launching_stream && !work_audio_suppresses;
         let feedback_batch = ui::feedback_hook::drain(&self.gui.ctx);
         let pad_rumble_ok = !self.launcher.settings.disable_rumble
             && matches!(
@@ -2180,10 +2216,7 @@ impl App {
             sounds_enabled,
             pad_rumble_ok,
         );
-        if self.launcher.screen == Screen::Settings && !self.hdr_probed_for_settings {
-            self.refresh_hdr_display();
-            self.hdr_probed_for_settings = true;
-        }
+        self.sync_settings_display(false);
         let calibrating_after = self.launcher.screen == Screen::HdrCalibration;
         // Before the frame's commands, so a cover it asks for is sized for this window.
         self.hosts.covers_shown(&self.gui.ctx, &self.store);
@@ -2442,7 +2475,7 @@ mod idle_gate_tests {
     use std::time::Duration;
 
     #[test]
-    fn a_duo_draws_a_coasting_page_at_every_refresh() {
+    fn a_coasting_page_is_drawn_at_every_refresh() {
         let frame = Duration::from_micros(8_333);
         let early = Duration::from_micros(400);
         assert!(repaint_is_due(early, frame, true));
@@ -2453,7 +2486,7 @@ mod idle_gate_tests {
         );
         assert!(
             !repaint_is_due(early, frame, false),
-            "other devices keep their pace"
+            "a computer keeps its pace"
         );
     }
 

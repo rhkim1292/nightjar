@@ -71,7 +71,7 @@ pub use hardware_metrics::{
 };
 pub use hub::{HubCoverResult, HubDeleteResult, HubPutResult, HubSnapshotResult};
 pub use identity::ClientIdentity;
-pub use internet_play::{InternetPlay, MAX_INTERNET_PLAY_BYTES};
+pub use internet_play::{InternetPlay, MAX_INTERNET_PLAY_BYTES, merge_pending_networks};
 pub use launch::{
     CONFIRM_REPLACE, CORE_LAUNCH_PARAMETERS, HostDisplay, LaunchRequest, Launched,
     asks_to_confirm_replace, asks_to_confirm_terminate, is_role_completed, is_terminate_completed,
@@ -525,6 +525,7 @@ impl HostClient {
                 transport::idle_time(request.host, request.port, &certificate)
                     .map_or(After::Close, After::Keep)
             }
+            "launch" | "resume" | "launch-paused" => After::Launch,
             _ => After::Close,
         };
         let (response, peer) = self.kept.get(request, tls, &self.cancel, after)?;

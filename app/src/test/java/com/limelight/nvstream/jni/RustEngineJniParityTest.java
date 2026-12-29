@@ -411,7 +411,7 @@ public class RustEngineJniParityTest {
 
     /** The natives of the slim C library (libmoonlight-core): everything else streaming is RustBridge's. */
     private static final TreeSet<String> SLIM_NATIVES = new TreeSet<>(Arrays.asList(
-            "openUsbMicrophone", "readUsbMicrophone", "openUsbHaptics", "writeUsbHaptics", "closeUsbHaptics",
+            "openUsbMicrophone", "readUsbMicrophone", "openUsbHaptics", "isUsbSpeedKnown", "writeUsbHaptics", "closeUsbHaptics",
             "restoreUsbAudio", "guessControllerType", "guessControllerHasPaddles", "guessControllerHasShareButton"));
 
     @Test public void moonBridgeKeepsOnlyTheSlimLibrarysNatives() throws Exception {
@@ -495,7 +495,7 @@ public class RustEngineJniParityTest {
         // [kx, ky, h00, h11], then the shader row [edge, probe, h01, h10]. A renderer that read them in
         // another order would turn the picture by its shift in pixels.
         String rust = read("frame_warp.rs");
-        assertTrue(rust.contains("pub const API_VERSION: u32 = 4;"));
+        assertTrue(rust.contains("pub const API_VERSION: u32 = 5;"));
         assertTrue(rust.contains("pub const WARP_FLOATS: usize = 12;"));
         String rustCompact = rust.replaceAll("\\s+", " ");
         assertTrue(rustCompact.contains("pub const WARP_STILL: [f32; WARP_FLOATS] = [ "
@@ -556,14 +556,14 @@ public class RustEngineJniParityTest {
 
     @Test public void frameWarpTableHasTheSameFieldsInTheSameOrderInRustAndC() throws IOException {
         assertTableFields("FrameWarpApi", "frame_warp.rs", "frame_warp_api.h",
-                "version", "frame_for_pts", "warp", "mask", "peek", "input_seq", "stick_deflected");
+                "version", "frame_for_pts", "warp", "mask", "peek", "input_seq", "stick_deflected", "leads");
     }
 
     @Test public void frameGenerationTableHasTheSameFieldsInTheSameOrderInRustAndC() throws IOException {
         assertTableFields("FrameGenApi", "frame_gen.rs", "frame_gen_api.h",
                 "version", "search_sizes", "phase", "worth_it", "test_pictures", "test_size", "score", "choose",
                 "wants", "search_name", "repeats_new", "repeats_free", "repeats_expects", "repeats_came",
-                "repeats_told", "repeats_go_on", "repeats_any", "is_new");
+                "repeats_told", "repeats_go_on", "repeats_any", "is_new", "cover_scale", "cover_changed");
         assertTableFields("FrameGenTrial", "frame_gen.rs", "frame_gen_api.h", "search", "right", "took_ns");
     }
 

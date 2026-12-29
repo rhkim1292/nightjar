@@ -69,7 +69,6 @@ final class SettingRules {
     static final java.util.Set<String> TAGGED_SWITCHES = new java.util.HashSet<>(java.util.Arrays.asList(
             PreferenceConfiguration.THERMAL_PROTECTION_PREF_STRING,
             "checkbox_onscreen_own_player", "checkbox_audio_passthrough", FRACTIONAL_VSYNC, PHASE_LOCK,
-            PreferenceConfiguration.VULKAN_FRONT_BUFFER_PREF_STRING,
             PreferenceConfiguration.HDR_MAX_BRIGHTNESS_PREF_STRING, "checkbox_mute_on_focus_loss"));
 
     /**
@@ -113,7 +112,40 @@ final class SettingRules {
             case "checkbox_audio_passthrough":
                 // NvConnectionAudio.passthrough: muted audio asks for nothing to pass through.
                 return prefs.getBoolean("checkbox_mute_audio", false) ? unusedWith(context, R.string.title_checkbox_mute_audio) : null;
-            case PreferenceConfiguration.VULKAN_FRONT_BUFFER_PREF_STRING:
+            case PreferenceConfiguration.SOUND_BUFFER_PREF_STRING:
+                // Only negotiated Dolby bypasses the buffer. Any requested format can fall back to Opus.
+                return prefs.getBoolean(PreferenceConfiguration.MUTE_AUDIO_PREF_STRING, false)
+                        ? unusedWith(context, R.string.title_checkbox_mute_audio) : null;
+            case PreferenceConfiguration.DIRECT_TO_SCREEN_PREF_STRING:
+                DirectToScreen direct = PreferenceConfiguration.readDirectToScreen(prefs);
+                if (direct == DirectToScreen.OFF) return null;
+                // Fastest cannot use a front buffer with Balanced. PyroWave falls back to the
+                // same direct layer as On, subject to all the same presentation constraints.
+                if (direct == DirectToScreen.ON || (pyroWaveChosen(prefs)
+                        && FramePacingChoice.BALANCED.equals(FramePacingChoice.read(prefs)))) {
+                    // PyroWave's renderer alone has the layer, for its own pictures at once or in Balanced
+                    // (PyroWavePresentTiming::usesLayer and Renderer::directAllowed).
+                    if (!pyroWaveChosen(prefs)) return context.getString(R.string.tag_unused_without, PYROWAVE);
+                    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) {
+                        return context.getString(R.string.controller_test_needs_android_12);
+                    }
+                    if (vrrOn(context, prefs)) return unusedWith(context, R.string.title_vrr);
+                    if (prefs.getBoolean(PreferenceConfiguration.FRAME_WARP_PREF_STRING, false)) {
+                        return unusedWith(context, R.string.title_frame_warp);
+                    }
+                    String pacing = FramePacingChoice.read(prefs);
+                    if (FramePacingChoice.ULTRA.equals(pacing)) return null;
+                    if (!FramePacingChoice.BALANCED.equals(pacing)) {
+                        return unusedWith(context, FramePacingChoice.LATENCY.equals(pacing) ? R.string.pacing_latency :
+                                FramePacingChoice.CAP_FPS.equals(pacing) ? R.string.pacing_balanced_alt :
+                                R.string.pacing_smoothness);
+                    }
+                    // Balanced then goes by the PC's frame times (FramePacingPolicy.pacesOffReportedRefresh).
+                    if (unlockedExceedsDisplayRefresh(context, prefs)) return unusedWith(context, R.string.title_unlock_fps);
+                    return FrameGenerationChoice.fromPreference(
+                            prefs.getString(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING, null)).on() ?
+                            unusedWith(context, R.string.title_frame_generation) : null;
+                }
                 if (android.os.Build.VERSION.SDK_INT < VideoRendererChoice.MIN_SDK) {
                     return context.getString(R.string.vulkan_reason_api);
                 }
@@ -433,8 +465,7 @@ final class SettingRules {
     /** Rows hidden while the microphone is not sent. */
     static final String[] MIC_ROWS = {"checkbox_mic_button", PreferenceConfiguration.MIC_ECHO_PREF_STRING,
             PreferenceConfiguration.MIC_NOISE_PREF_STRING, PreferenceConfiguration.MIC_AUTO_GAIN_PREF_STRING,
-            "seekbar_mic_gain", PreferenceConfiguration.MIC_INPUT_DEVICE_PREF_STRING,
-            PreferenceConfiguration.MIC_ALLOW_BLUETOOTH_PREF_STRING};
+            "seekbar_mic_gain", PreferenceConfiguration.MIC_ALLOW_BLUETOOTH_PREF_STRING};
     /** Rows hidden while client-side audio-to-haptics is off. */
     static final String[] AUDIO_HAPTICS_ROWS = {
             PreferenceConfiguration.AUDIO_HAPTICS_SCENE_PREF_STRING,
@@ -495,7 +526,7 @@ final class SettingRules {
      * Thermal protection, which a PC's or one stream's Automatic bitrate lets act, is always shown with its own tag.
      */
     static final java.util.List<String> WHEN_ROWS = java.util.Arrays.asList(
-            VIBRATE_STRENGTH, MOUSE_SPEED, MOUSE_NAV_BUTTONS, LOCAL_MOUSE_CURSOR,
+            PreferenceConfiguration.VIBRATE_ALWAYS_PREF_STRING, VIBRATE_STRENGTH, MOUSE_SPEED, MOUSE_NAV_BUTTONS, LOCAL_MOUSE_CURSOR,
             TRACKPAD_SPEED, LOCAL_CURSOR_SPEED, ACCELERATION_CURVE,
             PreferenceConfiguration.THREE_FINGER_TAP_PREF_STRING, PreferenceConfiguration.FOUR_FINGER_TAP_PREF_STRING,
             PreferenceConfiguration.TRACKPAD_SCROLL_SPEED_PREF_STRING, PreferenceConfiguration.RIGHT_ALT_AS_META_PREF_STRING,
@@ -578,6 +609,7 @@ final class SettingRules {
             case ADAPTIVE_QUALITY_MIN_RESOLUTION:
             case ADAPTIVE_QUALITY_MIN_FPS:
                 return qualityLimitsApply(prefs) ? null : c -> unusedWithout(c, R.string.title_adaptive_quality_setting);
+            case PreferenceConfiguration.VIBRATE_ALWAYS_PREF_STRING:
             case VIBRATE_STRENGTH:
                 return prefs.getBoolean("checkbox_vibrate_fallback", false) ? null
                         : c -> unusedWithout(c, R.string.title_checkbox_vibrate_fallback);

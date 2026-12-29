@@ -24,6 +24,7 @@ import com.limelight.R;
 import com.limelight.binding.usb.UsbForwarding;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.ui.StreamMessages;
+import com.limelight.utils.ProblemReport;
 
 import java.io.File;
 import java.util.Collections;
@@ -171,6 +172,12 @@ public class UsbDriverService extends Service implements UsbDriverListener {
         reportLock.writeLock().lock();
         try {
             listener = next;
+            // A new listener must see each ready pad before its next direct report.
+            if (next != null) {
+                for (AbstractController controller : readyControllers) {
+                    next.deviceAdded(controller);
+                }
+            }
         } finally {
             reportLock.writeLock().unlock();
         }
@@ -201,19 +208,31 @@ public class UsbDriverService extends Service implements UsbDriverListener {
 
     @Override
     public void deviceAdded(AbstractController controller) {
-        // Call through to the client's listener
         LimeLog.info("USB controller attached");
-        handler.post(() -> {
-            UsbDriverListener current = listener;
-            if (started && controllers.contains(controller)
-                    && (!(controller instanceof SteamController2026Driver)
-                            || ((SteamController2026Driver) controller).isLinked())) {
-                readyControllers.add(controller);
-                if (current != null) {
-                    current.deviceAdded(controller);
-                }
+        if (!(controller instanceof DualSenseController)) {
+            handler.post(() -> announceController(controller));
+            return;
+        }
+        // The DualSense reader has completed Android's handoff delay. Register it on
+        // that same thread so its first press cannot overtake a queued attachment.
+        reportLock.readLock().lock();
+        try {
+            announceController(controller);
+        } finally {
+            reportLock.readLock().unlock();
+        }
+    }
+
+    private void announceController(AbstractController controller) {
+        UsbDriverListener current = listener;
+        if (started && controllers.contains(controller)
+                && (!(controller instanceof SteamController2026Driver)
+                        || ((SteamController2026Driver) controller).isLinked())) {
+            readyControllers.add(controller);
+            if (current != null) {
+                current.deviceAdded(controller);
             }
-        });
+        }
     }
 
     public class UsbEventReceiver extends BroadcastReceiver {
@@ -314,13 +333,6 @@ public class UsbDriverService extends Service implements UsbDriverListener {
     public class UsbDriverBinder extends Binder {
         public void setListener(UsbDriverListener listener) {
             setListenerLocked(listener);
-
-            // Report only controllers that finished starting and called deviceAdded().
-            if (listener != null) {
-                for (AbstractController controller : readyControllers) {
-                    listener.deviceAdded(controller);
-                }
-            }
         }
 
         /** Apply the stream's override before the first scan, including any rumble checks. */
@@ -744,10 +756,44 @@ public class UsbDriverService extends Service implements UsbDriverListener {
         return connection;
     }
 
+    /** Stable names even in a minified build. Only already enumerated numeric descriptors are read. */
+    static String driverSummary(AbstractController controller, UsbDevice device) {
+        String driver = controller instanceof SwitchProController ? "Switch Pro" :
+                controller instanceof Xbox360WirelessDongle ? "Xbox 360 Wireless" :
+                controller instanceof Xbox360Controller ? "Xbox 360" :
+                controller instanceof XboxOneController ? "Xbox One" :
+                controller instanceof DualSenseController ? "DualSense" :
+                controller instanceof GameSirHidController ? "GameSir HID" :
+                controller instanceof SteamController2026Driver ? "Steam Controller" : "Unknown";
+        StringBuilder out = new StringBuilder(driver);
+        for (int i = 0; i < device.getInterfaceCount(); i++) {
+            if (i == 16) return out.append(" ...").toString();
+            UsbInterface iface = device.getInterface(i);
+            out.append(' ').append(iface.getInterfaceClass()).append('/')
+                    .append(iface.getInterfaceSubclass()).append('/').append(iface.getInterfaceProtocol()).append('[');
+            for (int e = 0; e < iface.getEndpointCount(); e++) {
+                if (e == 16) {
+                    out.append("...");
+                    break;
+                }
+                if (e > 0) out.append(',');
+                out.append(iface.getEndpoint(e).getDirection() == android.hardware.usb.UsbConstants.USB_DIR_IN
+                        ? "IN" : "OUT");
+            }
+            out.append(']');
+        }
+        return out.toString();
+    }
+
     private void claimAndStart(AbstractController controller, UsbDevice device) {
         // Claim it at once so a detach or stop during its start finds it. Starting does USB
         // transfers that take seconds on a failing pad; the controller's stop() closes the connection.
         claimController(controller);
+        try {
+            ProblemReport.recordUsbDriver(driverSummary(controller, device));
+        } catch (RuntimeException ignored) {
+            // Incomplete descriptors must never prevent a controller from starting.
+        }
         // From here on isRunning() says so, and a look at its last return leaves the new mark alone.
         if (takenForRumble.contains(controller)) WiredXboxReturn.taken(this, device);
         controller.startOnUsbWorker(() -> {

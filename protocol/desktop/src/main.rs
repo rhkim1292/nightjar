@@ -10,6 +10,8 @@
 
 mod a11y;
 mod app;
+#[cfg(any(target_os = "ios", target_os = "tvos", test))]
+mod apple_page_link;
 mod assist;
 mod autostart;
 mod autostream;
@@ -48,6 +50,7 @@ mod pictures;
 mod pin_clock;
 mod play_link;
 mod power;
+mod private_networks;
 #[cfg(any(target_os = "ios", target_os = "tvos", test))]
 mod queued_event;
 mod self_update;
@@ -139,6 +142,9 @@ struct App {
     /// The launch the PC refused until the user confirms closing the app it runs, while the
     /// launcher asks (`Dialog::ConfirmReplace`).
     pending_replace: Option<Box<LaunchPlan>>,
+    /// The client command run of a start restarted automatically after a full-chroma refusal: its
+    /// start command already ran and its end command stays with the retried stream.
+    pending_client_commands: Option<Arc<nightjar_desktop_media::client_commands::ClientCommandSide>>,
     /// The PC and game being quit because the player chose quit on leave for it.
     quitting_on_leave: Option<(u64, String)>,
     /// How many PCs had answered when the start's stream tip was last looked for (`tip_step`).
@@ -397,6 +403,7 @@ mod ios_main {
                 let window = app.window;
                 #[cfg(target_os = "ios")]
                 app.phone_away(false);
+                private_networks::background(app.streaming.is_some() || app.attempts.is_busy());
                 app.ui_feedback.suspend_for_stream();
                 if let Some((streaming, _)) = app.streaming.as_mut() {
                     streaming.suspend_for_background(window, &mut app.pads);
@@ -503,6 +510,9 @@ mod ios_main {
             SDL_EVENT_WILL_ENTER_BACKGROUND => {
                 PASS.close();
                 if !state.backgrounded.swap(true, Ordering::SeqCst) {
+                    #[cfg(target_os = "tvos")]
+                    ios_bridge::cover_login(true);
+                    platform_hooks::hide_network_login();
                     ios_bridge::stop_haptics();
                     state.need_suspend.store(true, Ordering::SeqCst);
                     state.suspend_if_pending();
@@ -569,7 +579,9 @@ mod ios_main {
             PASS.missed();
             return SDL_APP_CONTINUE;
         };
-        if state.need_resume.swap(false, Ordering::SeqCst) {
+        let resuming = state.need_resume.swap(false, Ordering::SeqCst);
+        if resuming {
+            private_networks::foreground();
             app.window_changed = true;
             let window = app.window;
             if let Some((streaming, _)) = app.streaming.as_mut() {
@@ -586,11 +598,27 @@ mod ios_main {
         {
             app.pending_ios_events.append(&mut q);
         }
+        // A stream can end before its event poll, and a reconnect can fail in this pass.
+        // Discard their page links before either transition can make the launcher ready.
+        if app.apple_page_link_blocked() {
+            app.pending_ios_events
+                .retain(|event| !event.is_apple_page_link());
+        }
         app.step();
+        #[cfg(target_os = "tvos")]
+        if resuming && !state.backgrounded.load(Ordering::SeqCst) {
+            ios_bridge::cover_login(false);
+        }
+        #[cfg(target_os = "tvos")]
+        ios_bridge::back_leaves(
+            app.window,
+            app.launcher.back_leaves && app.streaming.is_none() && !app.start_waits(),
+        );
         #[cfg(target_os = "ios")]
         {
             app.phone_step();
             app.pace_display();
+            app.hold_edge_swipes();
             app.follow_monitor_want();
             let window = app.window;
             app.gui.follow_screen_reader(window);
@@ -649,6 +677,9 @@ mod ios_main {
 
 #[cfg(any(target_os = "ios", target_os = "tvos"))]
 fn main() {
+    if private_networks::check_requested() {
+        return;
+    }
     ios_main::enter();
 }
 
@@ -665,6 +696,9 @@ fn default_screenshot_dir(store: &Store) -> PathBuf {
 
 #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
 fn main() {
+    if private_networks::check_requested() {
+        return;
+    }
     // Before any thread starts and anything loads Vulkan: the loader sees the bundled driver only.
     #[cfg(target_os = "macos")]
     stream::pyrowave_sdk::own_vulkan::prepare_environment();
@@ -684,9 +718,30 @@ fn main() {
             Some("--check-pyrowave") => Some(stream::pyrowave_mode::package_check),
             #[cfg(target_os = "linux")]
             Some("--check-decoders") => Some(|report| {
-                // Before Mesa loads, as for a stream, whose decode times these are.
-                amd_decode::request();
-                stream::pipeline::check_decoders(report)
+                use std::io::Write;
+                use std::os::fd::{AsFd, AsRawFd};
+
+                // Driver and codec libraries can print device names and paths to either file
+                // descriptor. This one-shot command exits immediately after writing the report.
+                let output = std::io::stderr().as_fd().try_clone_to_owned();
+                let Ok(null) = std::fs::File::options().write(true).open("/dev/null") else {
+                    return 1;
+                };
+                for fd in [libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+                    // SAFETY: null stays open, before spawning workers or loading Mesa.
+                    if unsafe { libc::dup2(null.as_raw_fd(), fd) } < 0 {
+                        return 1;
+                    }
+                }
+                amd_decode::request_with(
+                    startup::saved_amd_low_latency_decode(),
+                    amd_decode::system_has_battery(),
+                );
+                let (code, text) = stream::pipeline::check_decoders(report);
+                if let Ok(output) = output {
+                    let _ = std::fs::File::from(output).write_all(text.as_bytes());
+                }
+                code
             }),
             _ => None,
         };
@@ -955,12 +1010,16 @@ fn init_app_inner(
     } else {
         store
     };
+    if !second_screen::this_process() && !store.is_read_only() && !cfg!(feature = "demo-library") {
+        nightjar_desktop_media::client_commands::run_pending_notes(&store);
+    }
     let identity_store =
         nightjar_core::hosts::IdentityStore::open(store.dir()).with_read_only(store.is_read_only());
     // Asked before anything here saves them.
     let nothing_saved = store.is_new();
     let new_install = cfg!(target_os = "ios") && nothing_saved;
     let settings = store.settings();
+    private_networks::open(&store, settings.internet_play);
     if !settings.stream_tips
         && let Err(error) = store.disable_tips(std::iter::empty())
     {
@@ -1096,6 +1155,7 @@ fn init_app_inner(
     });
     launcher.game_shortcuts = game_shortcut::offered();
     launcher.play_links = play_link::offered();
+    launcher.client_commands = nightjar_desktop_media::client_commands::offered();
     launcher.favourites = store.favourites();
     launcher.hidden_games = store.hidden_games();
     launcher.system_languages = sdl::preferred_languages();
@@ -1356,6 +1416,7 @@ fn init_app_inner(
         teardowns: Vec::new(),
         pending_launch: None,
         pending_replace: None,
+        pending_client_commands: None,
         quitting_on_leave: None,
         pending_end: None,
         added: None,

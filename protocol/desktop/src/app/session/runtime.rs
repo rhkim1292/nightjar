@@ -482,10 +482,10 @@ impl App {
 pub(super) fn save_stream_settings(
     settings: &mut config::Settings,
     store: &Store,
-    disk_io: &mut StreamDiskIo,
+    overlay: &mut StreamOverlay,
     streaming: &mut Streaming,
+    split_active: bool,
     pointer_dragging: impl FnOnce() -> bool,
-    osc_editor_active: bool,
     waker: &hosts::Waker,
 ) {
     let now = Instant::now();
@@ -504,6 +504,14 @@ pub(super) fn save_stream_settings(
     // Opened once, by whatever way: the connecting screen stops saying how.
     if streaming.menu_visible && !settings.control_center_opened {
         settings.control_center_opened = true;
+        discrete_changed = true;
+    }
+    if overlay.offer_native_note(settings, &streaming.settings, split_active, || {
+        streaming.toast.is_none()
+            && streaming.split_view().is_none()
+            && streaming.decodes_natively()
+    }) {
+        streaming.show_toast(tr(super::super::overlay::NATIVE_NOTE));
         discrete_changed = true;
     }
     let opacity = streaming.take_overlay_opacity_change();
@@ -530,6 +538,7 @@ pub(super) fn save_stream_settings(
         settings.usb_ignored = ignored;
         discrete_changed = true;
     }
+    let disk_io = &mut overlay.disk_io;
     if !discrete_changed && opacity.is_none() && !disk_io.has_pending_saves() {
         return;
     }
@@ -545,7 +554,7 @@ pub(super) fn save_stream_settings(
         now,
         pointer_dragging,
         streaming.menu_visible,
-        osc_editor_active,
+        overlay.osc_editor.active,
         settings,
         store,
         streaming,

@@ -5,6 +5,10 @@
 
 use super::*;
 
+pub(super) const NATIVE_NOTE: &str = crate::strings::en(
+    "Your graphics chip now decodes the video directly. If the picture looks wrong, open the Control Center and turn this off.",
+);
+
 pub(crate) type AudioDeviceEntry = (SDL_AudioDeviceID, String);
 
 /// Cycles the host physical monitor privacy curtain: `Off -> Blank -> Poster -> Off`.
@@ -649,6 +653,9 @@ pub(crate) struct StreamOverlay {
     pub(crate) radial_wheel_pad_style: Option<nightjar_policy::input_glyphs::Style>,
     /// Pointer interaction from `ui::radial_wheel::draw`, consumed right after `present()`.
     pub(crate) pending_radial_action: Option<ui::radial_wheel::Action>,
+    /// Only this stream's guidance can enable the action, even after its toast expires.
+    native_note_offered: bool,
+    turn_off_native: bool,
     /// Deferred synthetic Start release after a short tap when Hold-Start radial wheel is enabled.
     pub(crate) pending_radial_start_tap: Option<(SDL_JoystickID, Instant)>,
 }
@@ -745,6 +752,38 @@ pub(crate) enum AgentBannerPointerRouting {
 }
 
 impl StreamOverlay {
+    /// The first native stream under Automatic offers a way back to FFmpeg.
+    pub(crate) fn offer_native_note(
+        &mut self,
+        main: &mut config::Settings,
+        live: &config::Settings,
+        split_active: bool,
+        ready: impl FnOnce() -> bool,
+    ) -> bool {
+        // The app enters split screen before the first frame assigns the two views.
+        if !main.native_decoders_note
+            || split_active
+            || main.native_decoding != config::NativeDecoding::Automatic
+            || live.native_decoding != config::NativeDecoding::Automatic
+            || !ready()
+        {
+            return false;
+        }
+        main.native_decoders_note = false;
+        self.native_note_offered = true;
+        true
+    }
+
+    pub(crate) fn take_turn_off_native(&mut self) -> bool {
+        std::mem::take(&mut self.turn_off_native) && std::mem::take(&mut self.native_note_offered)
+    }
+
+    fn native_note_action(&self, live: &config::Settings, toast: Option<&str>) -> bool {
+        self.native_note_offered
+            && live.native_decoding == config::NativeDecoding::Automatic
+            && toast.is_none_or(|text| text == tr(NATIVE_NOTE))
+    }
+
     /// Another PC's stream is shown, or none: what the PC before said about its displays, its
     /// curtain and its game's frames is not this one's. Each is asked again as the menu opens.
     pub(crate) fn forget_pc(&mut self) {
@@ -1766,7 +1805,6 @@ pub(crate) fn draw_overlay(
     let live = s.menu_visible
         || leaving
         || overlay.split_panel_shown()
-        || other_hud.is_some()
         || overlay.split_connecting.is_some()
         || audio_only
         || input_only
@@ -1803,6 +1841,7 @@ pub(crate) fn draw_overlay(
         audio_muted_badge,
         touchpad_text,
         overlay.magnifier.drawn_at().filter(|_| !s.capture_wanted),
+        other_hud.map(OtherHudDigest::from_stream),
     );
     if !gui::overlay_must_run(
         gui.overlay_shown(),
@@ -2042,7 +2081,17 @@ pub(crate) fn draw_overlay(
                 None => ui::stream_hud::stats(&ctx, anchor, offset, stats, look),
             };
         }
-        if let Some(text) = &toast {
+        // A playing game owns the pointer. The Control Center has local input and keeps
+        // the first stream's one-click action available even after its toast expires.
+        if half.is_none()
+            && s.menu_visible
+            && overlay.native_note_action(&s.settings, toast.as_deref())
+            && s.decodes_natively()
+        {
+            overlay.turn_off_native |= ui::stream_hud::toast_with_action(
+                &ctx, tr(NATIVE_NOTE), tr("Turn off"),
+            );
+        } else if let Some(text) = &toast {
             match half {
                 Some(area) => ui::stream_hud::toast_in(&ctx, area, 0, text),
                 None => ui::stream_hud::toast(&ctx, text),
@@ -2248,6 +2297,82 @@ pub(crate) fn draw_overlay(
     shortcuts_changed
 }
 
+/// Display fields of the second split-screen side's non-interactive HUD hashed into
+/// `overlay_digest` so split-screen stats stay cached between 1 Hz updates instead of running
+/// egui on every presented video frame.
+#[derive(Clone, Copy)]
+struct OtherHudDigest<'a> {
+    area: Option<[u32; 4]>,
+    overlay_visible: bool,
+    overlay_mode: config::OverlayMode,
+    overlay_corner: config::OverlayCorner,
+    overlay_opacity: u32,
+    overlay_size: u32,
+    app_name: &'a str,
+    host_name: &'a str,
+    overlay: &'a stream::Overlay,
+    toast: Option<&'a str>,
+}
+
+impl<'a> OtherHudDigest<'a> {
+    fn from_stream(o: &'a Streaming) -> Self {
+        Self {
+            area: o.split_view().map(|v| {
+                [
+                    v.area.x.to_bits(),
+                    v.area.y.to_bits(),
+                    v.area.w.to_bits(),
+                    v.area.h.to_bits(),
+                ]
+            }),
+            overlay_visible: o.overlay_visible,
+            overlay_mode: o.overlay_mode,
+            overlay_corner: o.overlay_corner,
+            overlay_opacity: o.overlay_opacity,
+            overlay_size: o.overlay_size,
+            app_name: &o.facts.app_name,
+            host_name: &o.facts.host_name,
+            overlay: &o.overlay,
+            toast: o.toast.as_ref().map(|(t, _)| t.as_str()),
+        }
+    }
+
+    fn hash_into<H: std::hash::Hasher>(&self, hasher: &mut H) {
+        use std::hash::Hash;
+        self.area.hash(hasher);
+        self.overlay_visible.hash(hasher);
+        if self.overlay_visible {
+            std::mem::discriminant(&self.overlay_mode).hash(hasher);
+            std::mem::discriminant(&self.overlay_corner).hash(hasher);
+            (self.overlay_opacity, self.overlay_size).hash(hasher);
+            self.app_name.hash(hasher);
+            self.host_name.hash(hasher);
+            match self.overlay_mode {
+                config::OverlayMode::Micro => {
+                    std::mem::discriminant(&self.overlay.micro.health).hash(hasher);
+                    self.overlay.micro.text.hash(hasher);
+                    self.overlay.notice.hash(hasher);
+                }
+                config::OverlayMode::Compact => {
+                    std::mem::discriminant(&self.overlay.compact.health).hash(hasher);
+                    self.overlay.compact.text.hash(hasher);
+                    self.overlay.notice.hash(hasher);
+                }
+                config::OverlayMode::Debug => {
+                    self.overlay.lines.len().hash(hasher);
+                    for reading in &self.overlay.lines {
+                        reading.shown().hash(hasher);
+                    }
+                }
+                config::OverlayMode::Statistics => {
+                    self.overlay.statistics.hash(hasher);
+                }
+            }
+        }
+        self.toast.hash(hasher);
+    }
+}
+
 /// Digests what the overlay pass draws: the stream's monotonic overlay revision, the title and
 /// toast, the language, the size and scale it draws at (`surface`) and whether a live screen is
 /// up. Equal digests draw the same shapes, so `gui::overlay_must_run` can repaint them without
@@ -2270,6 +2395,7 @@ fn overlay_digest(
     audio_muted_badge: bool,
     touchpad_text: bool,
     lens: Option<[u32; 4]>,
+    other_hud: Option<OtherHudDigest<'_>>,
 ) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -2277,6 +2403,20 @@ fn overlay_digest(
     audio_muted_badge.hash(&mut hasher);
     touchpad_text.hash(&mut hasher);
     lens.hash(&mut hasher);
+    s.split_view()
+        .map(|v| {
+            [
+                v.area.x.to_bits(),
+                v.area.y.to_bits(),
+                v.area.w.to_bits(),
+                v.area.h.to_bits(),
+            ]
+        })
+        .hash(&mut hasher);
+    other_hud.is_some().hash(&mut hasher);
+    if let Some(other) = other_hud {
+        other.hash_into(&mut hasher);
+    }
     s.mobile.controls_pane.is_some().hash(&mut hasher);
     osc_visible.hash(&mut hasher);
     if osc_visible {
@@ -2378,7 +2518,12 @@ fn hud_stats<'a>(
         }
     } else {
         // The stream's own line heads the panel: the game and the PC are no news to who plays it.
-        match s.overlay.lines(mode).split_first() {
+        if mode == config::OverlayMode::Debug {
+            use nightjar_desktop_config::performance::Readings;
+            let (title, lines) = Readings::panel(&s.overlay.lines).unwrap_or((title, &[]));
+            return ui::stream_hud::Stats::Debug { title, lines };
+        }
+        match s.overlay.statistics.split_first() {
             Some(((_, stream), lines)) => ui::stream_hud::Stats::Lines {
                 title: stream,
                 lines,
@@ -2529,6 +2674,99 @@ fn stream_muted_badge(ctx: &egui::Context, bottom_offset_y: f32) {
                 ]),
             );
         });
+}
+
+#[cfg(test)]
+mod native_note_tests {
+    use super::*;
+
+    #[test]
+    fn native_note_never_offers_to_change_global_on_for_an_automatic_game() {
+        use config::NativeDecoding::{Automatic, On};
+        let mut main = config::Settings {
+            native_decoding: On,
+            native_decoders_note: true,
+            ..Default::default()
+        };
+        let mut game = config::Overrides::default();
+        game.capture(
+            &config::Settings {
+                native_decoding: Automatic,
+                ..main.clone()
+            },
+            &["native_decoding"],
+        );
+        let mut pc = config::HostRecord::default();
+        pc.save_app_settings("game", 7, game);
+
+        let launches = [(); 2].map(|()| {
+            let live = pc.app_settings("game", 7).unwrap().apply(&main);
+            assert_eq!(live.native_decoding, Automatic);
+            let mut overlay = StreamOverlay::default();
+            let toast = overlay.offer_native_note(&mut main, &live, false, || true);
+            let action = overlay.native_note_action(&live, None);
+            // Even a stale click cannot opt this player out.
+            overlay.turn_off_native = true;
+            if overlay.take_turn_off_native() {
+                let _ = config::turn_off_native(("game", 7), Some(&mut pc), None, &mut main);
+            }
+            (toast, action)
+        });
+        assert_eq!(launches, [(false, false); 2]);
+        assert_eq!(main.native_decoding, On);
+        assert!(main.native_decoders_note);
+    }
+
+    #[test]
+    fn a_split_start_without_a_view_yet_keeps_the_native_note_for_full_screen() {
+        let mut main = config::Settings {
+            native_decoding: config::NativeDecoding::Automatic,
+            native_decoders_note: true,
+            ..Default::default()
+        };
+        let live = main.clone();
+        let mut split = StreamOverlay::default();
+        // Native decoding, no warnings or other toast, before the first split_views call.
+        assert!(!split.offer_native_note(&mut main, &live, true, || true));
+        assert!(main.native_decoders_note);
+        assert!(!split.native_note_action(&live, None));
+
+        let mut whole = StreamOverlay::default();
+        assert!(whole.offer_native_note(&mut main, &live, false, || true));
+        assert!(whole.native_note_action(&live, None));
+        assert!(!main.native_decoders_note);
+    }
+
+    #[test]
+    fn native_note_action_outlives_the_toast_only_on_the_announced_stream() {
+        let mut main = config::Settings {
+            native_decoding: config::NativeDecoding::Automatic,
+            native_decoders_note: true,
+            ..Default::default()
+        };
+        let live = main.clone();
+        let mut first = StreamOverlay::default();
+        assert!(!first.offer_native_note(&mut main, &live, false, || false));
+        assert!(main.native_decoders_note);
+        assert!(!first.native_note_action(&live, None));
+        assert!(first.offer_native_note(&mut main, &live, false, || true));
+        assert!(!main.native_decoders_note);
+        assert!(first.native_note_action(&live, Some(tr(NATIVE_NOTE))));
+        assert!(!first.native_note_action(&live, Some("another message")));
+        assert!(!first.offer_native_note(&mut main, &live, false, || true));
+        assert!(!first.take_turn_off_native());
+        assert!(first.native_note_action(&live, None));
+
+        let mut next = StreamOverlay::default();
+        let next_live = main.clone();
+        assert!(!next.offer_native_note(&mut main, &next_live, false, || true));
+        assert!(!next.native_note_action(&next_live, None));
+
+        first.turn_off_native = true;
+        assert!(first.take_turn_off_native());
+        assert!(!first.take_turn_off_native());
+        assert!(!first.native_note_action(&live, None));
+    }
 }
 
 #[cfg(test)]
@@ -3141,5 +3379,108 @@ mod overlay_font_tests {
             "loading must stay false after superseded List"
         );
         assert!(ctl.switching_to.is_none());
+    }
+
+    #[test]
+    fn split_screen_other_hud_digest_stays_cached_when_unchanged_and_updates_on_change() {
+        use std::hash::{Hash, Hasher};
+
+        let digest_of = |other: Option<OtherHudDigest<'_>>| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            other.is_some().hash(&mut hasher);
+            if let Some(hud) = other {
+                hud.hash_into(&mut hasher);
+            }
+            hasher.finish()
+        };
+
+        let overlay = stream::Overlay {
+            compact: stream::overlay::Compact {
+                health: nightjar_policy::overlay::Health::Good,
+                text: "120.0 fps · 4 ms RTT".to_owned(),
+            },
+            micro: stream::overlay::Compact {
+                health: nightjar_policy::overlay::Health::Good,
+                text: "120 · 4".to_owned(),
+            },
+            statistics: vec![
+                ("Stream".to_owned(), "1920x1080 · 120 fps".to_owned()),
+                ("Network".to_owned(), "4 ms".to_owned()),
+            ],
+            ..stream::Overlay::default()
+        };
+
+        let base = OtherHudDigest {
+            area: Some([
+                960.0f32.to_bits(),
+                0.0f32.to_bits(),
+                960.0f32.to_bits(),
+                1080.0f32.to_bits(),
+            ]),
+            overlay_visible: true,
+            overlay_mode: config::OverlayMode::Compact,
+            overlay_corner: config::OverlayCorner::TopLeft,
+            overlay_opacity: 80,
+            overlay_size: 100,
+            app_name: "Hades",
+            host_name: "DeskPC",
+            overlay: &overlay,
+            toast: None,
+        };
+
+        let d0 = digest_of(Some(base));
+        // Unchanged second-side HUD keeps an identical digest so gui::overlay_must_run stays cached.
+        assert_eq!(d0, digest_of(Some(base)));
+        assert!(!gui::overlay_must_run(Some(d0), d0, false, false, false));
+        assert_ne!(d0, digest_of(None));
+
+        // Changing compact text, toast, corner, size, opacity, title, or area invalidates the cache.
+        let mut updated_overlay = overlay.clone();
+        updated_overlay.compact.text = "119.5 fps · 5 ms RTT".to_owned();
+        let d_text = digest_of(Some(OtherHudDigest {
+            overlay: &updated_overlay,
+            ..base
+        }));
+        assert_ne!(d0, d_text);
+        assert!(gui::overlay_must_run(Some(d0), d_text, false, false, false));
+
+        let d_toast = digest_of(Some(OtherHudDigest {
+            toast: Some("Reconnecting"),
+            ..base
+        }));
+        assert_ne!(d0, d_toast);
+
+        let d_corner = digest_of(Some(OtherHudDigest {
+            overlay_corner: config::OverlayCorner::BottomRight,
+            ..base
+        }));
+        assert_ne!(d0, d_corner);
+
+        let d_area = digest_of(Some(OtherHudDigest {
+            area: Some([
+                0.0f32.to_bits(),
+                540.0f32.to_bits(),
+                1920.0f32.to_bits(),
+                540.0f32.to_bits(),
+            ]),
+            ..base
+        }));
+        assert_ne!(d0, d_area);
+
+        // Statistics mode reflects changes to statistics rows.
+        let stats_base = OtherHudDigest {
+            overlay_mode: config::OverlayMode::Statistics,
+            ..base
+        };
+        let d_stats = digest_of(Some(stats_base));
+        let mut stats_changed = overlay.clone();
+        stats_changed.statistics[1].1 = "9 ms".to_owned();
+        assert_ne!(
+            d_stats,
+            digest_of(Some(OtherHudDigest {
+                overlay: &stats_changed,
+                ..stats_base
+            }))
+        );
     }
 }

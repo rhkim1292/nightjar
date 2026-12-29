@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">풀 크로마</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">마우스나 오른쪽 스틱으로 시점을 돌릴 때 최신 프레임을 즉시 보정해 빠른 반응성을 제공합니다. PC 지원이 필요합니다(Dolby Vision 화면에서는 HDR10 사용).</string>
+    <string name="summary_frame_warp">카메라 회전 반응을 더 빠르게 합니다. PC의 다음 프레임이 도착하기 전에 마우스나 스틱을 따라 화면이 움직입니다. Rubylight가 각 게임을 먼저 학습하므로 조금 플레이한 뒤 작동하기 시작합니다. 업스케일링을 대신할 수 있습니다. 호환 PC가 필요합니다.</string>
     <string name="title_motion_cover">손실된 프레임 보완</string>
-    <string name="summary_motion_cover">프레임이 손실되면 마지막 프레임이 멈추지 않고 카메라를 따라 계속 움직입니다. 캐릭터의 자세는 그대로 유지되며 가장자리가 흐려질 수 있습니다. PC 지원이 필요합니다.</string>
+    <string name="summary_motion_cover">약한 Wi-Fi나 모바일 연결용입니다. 프레임이 손실되면 마지막 프레임이 멈추지 않고 카메라를 따라 계속 움직입니다. 가장자리가 흐려질 수 있습니다. 안정적인 연결에서는 아무 효과가 없습니다. 호환 PC가 필요합니다.</string>
     <string name="motion_cover_unavailable">이 스트림에서는 ‘손실된 프레임 보완’이(가) 꺼져 있습니다: %1$s</string>
     <string name="motion_cover_replaces_upscaling">‘손실된 프레임 보완’은(는) 업스케일링 없이 화면을 그립니다.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: 고정 %1$s px/카운트, 지연 %2$s ms, 이동 %3$s px (최대 %4$s)</string>
@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">컨트롤러</string>
     <string name="title_checkbox_vibrate_fallback">컨트롤러 진동을 기기 진동으로 대체</string>
     <string name="summary_checkbox_vibrate_fallback">컨트롤러에 진동 모터가 없을 때 플레이어 1 진동을 이 기기의 진동으로 대체합니다.</string>
+    <string name="title_checkbox_vibrate_always">이 기기에서 항상 진동</string>
+    <string name="summary_checkbox_vibrate_always">컨트롤러가 진동할 때도 이 기기에서 플레이어 1의 진동을 느낄 수 있습니다. 컨트롤러 모터가 약하거나 고장 났을 때 켜세요.</string>
     <string name="title_seekbar_vibrate_fallback_strength">기기 진동 세기</string>
     <string name="summary_seekbar_vibrate_fallback_strength">기기 대체 진동의 강도입니다.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
@@ -357,7 +359,7 @@
     <string name="upscaling_sharpness_value">%1$d%%</string>
     <string name="upscaling_direct">사용 안함(직접 출력)</string>
     <string name="title_vulkan_render">Vulkan으로 렌더링</string>
-    <string name="summary_vulkan_render">호환되는 프레임 생성 오버레이를 사용하거나 전면 버퍼를 시험하려면 Vulkan을 켜세요. 업스케일링이 꺼지고 지연 시간이 늘어날 수 있습니다.</string>
+    <string name="summary_vulkan_render">호환되는 프레임 생성 오버레이나 ‘화면에 직접 표시’의 ‘가장 빠름, 화면 찢어짐 가능’을 사용하려면 Vulkan을 켜세요. 업스케일링이 꺼지고 지연 시간이 늘어날 수 있습니다.</string>
     <string name="vulkan_render_fallback">Vulkan 렌더링을 사용하지 않습니다. %1$s</string>
     <string name="vulkan_reason_pyrowave">PyroWave 영상에서는 사용되지 않습니다.</string>
     <string name="vulkan_reason_api">Android 10 이상이 필요합니다.</string>
@@ -507,6 +509,7 @@
     <string name="summary_hdr_shield_firmware_update">HDR을 사용하려면 NVIDIA SHIELD Android TV의 펌웨어를 업데이트하세요</string>
     <string name="full_range_vulkan_switched">디코더가 전체 색상 범위를 적용하지 않아, 블랙 레벨을 맞추려고 Vulkan으로 전환했습니다.</string>
     <string name="full_range_vulkan_unavailable">이 기기에서 전체 색상 범위를 표시할 수 없어 어두운 부분이 다르게 보일 수 있습니다.</string>
+    <string name="launch_warning_split_controllers">컨트롤러 두 개를 사용하려면 Nightjar의 컨트롤러 설정에서 ‘플레이어 분리’를 선택하고 각 게임에서 서로 다른 컨트롤러를 선택하세요.</string>
     <string name="launch_warning_virtual_display_unavailable">PC의 가상 디스플레이를 사용할 수 없어 이 스트림은 물리 디스플레이를 표시합니다.</string>
     <string name="launch_warning_virtual_display_disabled_by_client">이 기기가 PC 자체 디스플레이를 요청해서 스트림은 가상 디스플레이를 사용하지 않습니다.</string>
     <string name="frame_warp_update_host">Frame Warp가 꺼졌습니다: 최신 버전의 Nightjar와 PC 스트리밍 앱이 필요합니다.</string>
@@ -551,7 +554,7 @@
     <string name="wake_relay_unreachable">Nightjar가 깨우기 릴레이(%1$s)에 연결할 수 없습니다. 켜져 있고 온라인 상태인지 확인한 후 다시 시도하세요.</string>
     <string name="wake_relay_elsewhere">깨우기 릴레이(%1$s)가 %2$s와(과) 같은 네트워크에 있지 않아 깨울 수 없었습니다.</string>
     <string name="wake_relay_network">Nightjar가 이 네트워크에서 연결을 열 수 없습니다. 인터넷 연결을 확인한 후 다시 시도하세요.</string>
-    <string name="wake_relay_none">%1$s은(는) 아직 홈 네트워크 밖에서 깨울 수 없습니다. 외부에서 깨우려면 집에 항상 켜져 있는 컴퓨터에서 Nightjar를 열고 설정 › 스트리밍에서 “원격 절전 해제 릴레이”를 켜세요.</string>
+    <string name="wake_relay_none">%1$s은(는) 아직 홈 네트워크 밖에서 깨울 수 없습니다. 외부에서 깨우려면 집에 항상 켜져 있는 컴퓨터나 Android TV에서 Nightjar를 열고 설정 › 스트리밍에서 “원격 깨우기 릴레이”를 켜세요.</string>
     <string name="settings_section_controller">컨트롤러</string>
     <string name="controller_editor_summary">스틱, 트리거, 진동, 모션, 버튼</string>
     <string name="controller_settings_menu">컨트롤러 설정</string>
@@ -716,10 +719,8 @@
     <string name="decoder_cpu_warmup_balanced">균형</string>
     <string name="decoder_cpu_warmup_strong">강하게</string>
     <string name="decoder_cpu_warmup_sustained">지속 실행(배터리 소모 높음)</string>
-    <string name="title_vulkan_front_buffer">Vulkan 전면 버퍼</string>
-    <string name="summary_vulkan_front_buffer">‘저지연’과 ‘초저지연’에서 PyroWave 또는 ‘Vulkan으로 렌더링’을 사용하면 표시 중인 이미지에 직접 그립니다. 화면이 찢어지거나 프레임 생성 오버레이를 사용한다면 끄세요.</string>
     <string name="vulkan_front_buffer_unavailable">Nightjar가 이 스트림에 표준 영상 출력을 사용하고 있습니다.</string>
-    <string name="vulkan_front_buffer_compression_unconfirmed">GPU 드라이버가 프레임버퍼 압축을 유지했습니다. 티어링 경계에 화면 깨짐이 보이면 Vulkan 전면 버퍼를 끄세요.</string>
+    <string name="vulkan_front_buffer_compression_unconfirmed">GPU 드라이버가 프레임버퍼 압축을 유지했습니다. 티어링 경계에 화면 깨짐이 보이면 ‘화면에 직접 표시’를 ‘사용’으로 바꾸세요.</string>
     <string name="title_phase_lock">디스플레이 위상 고정</string>
     <string name="summary_phase_lock">호환 PC에 디스플레이 주사 타이밍을 전달해 스캔아웃 직전에 프레임이 도착하도록 하여 지연 시간과 끊김을 줄입니다. 디스플레이 주사 타이밍이 불안정한 경우가 아니면 켜 두세요.</string>
     <string name="title_wifi_keepawake">Wi-Fi 절전 방지</string>
@@ -1153,7 +1154,7 @@
     <string name="conn_metered_bitrate">그래서 여기서는 비트레이트가 더 낮습니다. 설정의 “%1$s”에서 바꿀 수 있습니다.</string>
     <string name="pacing_ultra">초저지연</string>
     <string name="title_frame_generation">이 기기에서 프레임 생성</string>
-    <string name="summary_frame_generation">화면의 남는 새로 고침을 예측한 프레임으로 채웁니다. 120Hz 화면에서 60fps가 더 부드럽게 움직이며 지연은 늘지 않습니다. 빠른 장면에서는 작은 오류가 보일 수 있고 그래픽 성능과 배터리를 더 사용합니다. ‘자동’은 움직임을 가장 빨리 찾는 방법을 고릅니다. 저지연에서는 사용하지 않습니다.</string>
+    <string name="summary_frame_generation">화면이 스트림보다 빠를 때, 예를 들어 120Hz 화면에서 60fps일 때 움직임을 더 부드럽게 합니다. 조작 반응이 빨라지는 것은 아닙니다. Frame Warp를 켜면 사용자가 직접 하는 회전은 Frame Warp가 부드럽게 만듭니다. 옆으로 이동하거나 컷신처럼 다른 카메라 움직임은 덜 부드러워 보일 수 있습니다. 빠른 장면에서는 작은 오류가 보일 수 있고 전력을 더 사용합니다. 약간의 지연이 생길 수 있는 ‘균형’ 프레임 페이싱이 필요합니다.</string>
     <string name="frame_generation_unavailable">이 스트림에서는 프레임 생성이 꺼져 있습니다: %1$s</string>
     <string name="frame_generation_reason_slow">그래픽 칩이 처리하는 데 너무 오래 걸립니다</string>
     <string name="frame_generation_reason_search">이 그래픽 칩에서 작동하는 움직임 검색이 없습니다</string>
@@ -1182,4 +1183,13 @@
     <string name="ws_access_full">전체 액세스</string>
     <string name="ws_access_allow">허용</string>
     <string name="ws_access_confirm">이 PC의 ‘업무’에서 ‘%1$s’을 허용할까요?</string>
+    <string name="title_direct_to_screen">화면에 직접 표시</string>
+    <string name="direct_to_screen_on">사용(추천)</string>
+    <string name="direct_to_screen_fastest">가장 빠름, 화면 찢어짐 가능</string>
+    <string name="summary_direct_to_screen">PyroWave가 각 화면을 Android 대기열에 넣지 않고 화면에 바로 표시합니다. ‘가장 빠름, 화면 찢어짐 가능’은 ‘저지연’과 ‘초저지연’에서 표시 중인 이미지에 그립니다. H.264, HEVC, AV1에서는 ‘Vulkan으로 렌더링’이 필요합니다. 프레임 생성 오버레이가 작동하지 않으면 ‘사용 안 함’을 선택하세요.</string>
+    <string name="title_checkbox_wake_relay">원격 깨우기 릴레이</string>
+    <string name="summary_checkbox_wake_relay">포트 포워딩 없이 이 TV를 통해 페어링된 원격 기기가 같은 로컬 네트워크의 절전 PC를 깨울 수 있게 합니다. 조용한 알림과 함께 백그라운드에서 실행되며 스트리밍 중에는 일시 중지됩니다. PC에서도 ‘원격 깨우기 릴레이’와 ‘인터넷으로 플레이’를 켜고 이 TV에 ‘호스트 제어’를 허용하세요.</string>
+    <string name="wake_relay_host_running">백그라운드에서 실행 중.</string>
+    <string name="wake_relay_host_paused">스트리밍 중 일시 중지됨.</string>
+    <string name="wake_relay_host_turn_off">끄기</string>
 </resources>

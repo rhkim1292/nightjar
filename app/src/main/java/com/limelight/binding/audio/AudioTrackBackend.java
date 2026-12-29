@@ -43,10 +43,8 @@ final class AudioTrackBackend {
     private boolean audioFxWanted;
     private long nextRecreateAt, nextWriteWarningAt;
     private int failedWrites;
-    // A display mode switch can replace the HDMI sink just after play(), without failing a write.
-    private static final int STARTUP_REPORTS = 6;
-    private int routeChecks, lastHdmi, retriedHdmi;
-    private int listedChannels;
+    private SurroundRoute surround;
+    private boolean routeReopened;
     // What the AudioTrack really got, for the problem report: granted mode, output burst, smallest buffer we allow.
     private int perfMode = -1, outputBurst, floorFrames, minBufferFrames;
 
@@ -62,70 +60,33 @@ final class AudioTrackBackend {
 
     /** Moves the playing track to {@code device}, or back to Android's own choice with null. */
     void moveTo(AudioDeviceInfo device) {
-        AudioOutputSupport.moveTrack(track, device);
-        beginRouteChecks();
+        beginRouteChecks(device, AudioOutputSupport.moveTrack(track, device));
     }
 
-    private void beginRouteChecks() {
-        routeChecks = renderer.channels > 2 && !renderer.isPlacedHere() ? STARTUP_REPORTS : 0;
-        lastHdmi = retriedHdmi = listedChannels = 0;
+    private void beginRouteChecks(AudioDeviceInfo preferred, boolean accepted) {
+        stopRouteChecks();
+        if (track != null && renderer.channels > 2 && !renderer.isPlacedHere()) {
+            surround = new SurroundRoute(renderer, context, track, preferred, accepted);
+        }
         renderer.refreshRoute(-1);
     }
 
-    /** Follow HDMI replacement on the existing surround track. Never stop, flush or change its format. */
+    void stopRouteChecks() {
+        if (surround != null) surround.close();
+        surround = null;
+    }
+
     int refreshRoute(String preference, int[][] attached) {
         AudioDeviceInfo routed;
         try {
             routed = track == null ? null : track.getRoutedDevice();
         } catch (RuntimeException unavailable) {
-            return -1;
+            // A failed query is not evidence that the playing track lost its HDMI device.
+            routed = null;
+            attached = new int[0][];
         }
-        int type = routed == null ? -1 : routed.getType();
-        if (routeChecks == 0) return type;
-        int previous = lastHdmi;
-        if (routed != null) {
-            if (AudioOutputSupport.isHdmi(type)) lastHdmi = routed.getId();
-            else if (lastHdmi != 0 && (!AudioOutputSupport.OUTPUT_AUTO.equals(preference)
-                    || !AudioOutputSupport.routedToController(context, routed))) lastHdmi = 0;
-        }
-        int maximum = 0;
-        try {
-            // Android can include Dolby in these counts. They describe the sink, not the wire format.
-            if (routed != null) {
-                for (int count : routed.getChannelCounts()) maximum = Math.max(maximum, count);
-            }
-        } catch (RuntimeException unavailable) {
-            // Some devices do not report the new sink's formats while it is connecting.
-        }
-        if (previous != lastHdmi || maximum != listedChannels) {
-            listedChannels = maximum;
-            LimeLog.info("AudioTrack: " + renderer.channels + " channels, routed " + AudioDiagnostics.typeName(type)
-                    + (maximum == 0 ? ", output channels unknown" : ", output lists up to " + maximum + " channels"));
-        }
-        // The first buffer report can immediately follow play(). Let Android finish choosing its route.
-        if (routeChecks < STARTUP_REPORTS) followHdmi(preference, attached);
-        return type;
-    }
-
-    private void followHdmi(String preference, int[][] attached) {
-        boolean automatic = AudioOutputSupport.OUTPUT_AUTO.equals(preference);
-        if (automatic ? lastHdmi == 0 : !AudioOutputSupport.OUTPUT_HDMI.equals(preference)) return;
-        int replacement = 0;
-        for (int[] output : attached) {
-            if (!AudioOutputSupport.isHdmi(output[1])) continue;
-            if (output[0] == lastHdmi || output[0] == retriedHdmi) return;
-            replacement = output[0];
-        }
-        if (replacement == 0) return;
-        // Automatic normally returns null. Preserve its exception for a USB controller that would
-        // take over the sound, and remember the actual choice when more than one HDMI output exists.
-        AudioDeviceInfo target = renderer.preferredOutputDevice();
-        if (!automatic && (target == null || !AudioOutputSupport.isHdmi(target.getType()))) return;
-        if (target != null) replacement = target.getId();
-        if (replacement == retriedHdmi || replacement == lastHdmi) return;
-        retriedHdmi = replacement;
-        LimeLog.info("AudioTrack: requesting the surround output again (" + preference + ")");
-        AudioOutputSupport.moveTrack(track, target);
+        if (surround != null && surround.due()) surround.sample(preference, routed, attached);
+        return routed == null ? -1 : routed.getType();
     }
 
     /** Applies client-side local stream gain ({@code 0.0f..=1.0f}) to the active PCM AudioTrack. */
@@ -160,16 +121,24 @@ final class AudioTrackBackend {
     }
 
     void resetSessionState() {
+        routeReopened = false;
         stalledHeadRecreated = false;
         nextRecreateAt = 0;
         nextWriteWarningAt = 0;
         failedWrites = 0;
     }
 
+    /** Frames the fixed Sound buffer floor needs, with one output period; 0 for Automatic. */
+    private int soundFloorFrames() {
+        int period = outputBurst > 0 ? outputBurst : Math.max(1, renderer.samplesPerFrame);
+        return AudioBufferPolicy.soundBufferFrames(renderer.sampleRate, renderer.soundBufferMs, period);
+    }
+
     /** Android's spatial sound is slow enough without a full buffer in front of it; returns what the track now holds. */
     @RequiresApi(Build.VERSION_CODES.S)
     private int shortenPlaced(AudioTrack created, int full) {
-        floorFrames = AudioBufferPolicy.placedTrackFrames(full, renderer.sampleRate, outputBurst);
+        floorFrames = Math.max(AudioBufferPolicy.placedTrackFrames(full, renderer.sampleRate, outputBurst),
+                Math.min(full, soundFloorFrames()));
         int applied = created.setBufferSizeInFrames(floorFrames);
         if (applied <= 0) return full;
         // Before Android 12 the track would wait for the whole capacity and never start.
@@ -201,6 +170,7 @@ final class AudioTrackBackend {
         // use the recommended larger buffer size.
 
         for (int i = 0; i < 4; i++) {
+            if (renderer.playbackStopping()) return -2;
             // 0/1: low-latency small/large buffer; 2/3: standard small/large buffer.
             boolean lowLatency = i < 2;
             int bufferSize = (i % 2 == 0)
@@ -216,6 +186,7 @@ final class AudioTrackBackend {
                 perfMode = -1;
                 minBufferFrames = minFrames;
                 outputBurst = renderer.outputFramesPerBuffer();
+                int soundFloor = soundFloorFrames();
                 floorFrames = 0;
                 AudioTrack created;
                 if (multichannel) {
@@ -223,13 +194,14 @@ final class AudioTrackBackend {
                     // max(bufferSize, minBufferBytes) aligned to frame size and never shrink below
                     // capacity via setBufferSizeInFrames() or tuneBuffer(), avoiding API < 31
                     // startThreshold deadlocks. Only a track Android places, on 31 and up, is shorter.
-                    int capacityBytes = AudioBufferPolicy.multichannelTrackBufferBytes(bufferSize, minBytes, frameBytes);
+                    int minBytesForFloor = Math.max(minBytes, Math.max(minFrames, soundFloor) * frameBytes);
+                    int capacityBytes = AudioBufferPolicy.multichannelTrackBufferBytes(bufferSize, minBytesForFloor, frameBytes);
                     bufferSize = capacityBytes;
                     created = renderer.createAudioTrack(renderer.channelConfig, renderer.sampleRate, capacityBytes, false);
                     publishTrackWithCurrentGain(created);
                     renderer.setReserve(capacityBytes / frameBytes);
                     perfMode = renderer.trackPerformanceMode();
-                    floorFrames = Math.max(renderer.samplesPerFrame * 2, minFrames);
+                    floorFrames = Math.max(Math.max(renderer.samplesPerFrame * 2, minFrames), soundFloor);
                     int granted = created.getBufferSizeInFrames();
                     if (granted <= 0) granted = capacityBytes / frameBytes;
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && renderer.isPlacedHere()) {
@@ -237,17 +209,18 @@ final class AudioTrackBackend {
                     }
                     renderer.setReserve(granted);
                 } else {
-                    // The granted path is unknown until the track exists, so size for the normal mixer.
+                    // The granted path is unknown until the track exists, so size for the normal mixer,
+                    // and leave room for the fixed Sound buffer floor plus one output period.
                     int capacityBytes = Math.max(bufferSize, AudioBufferPolicy.trackCapacityFrames(
-                            renderer.samplesPerFrame, minFrames, outputBurst) * frameBytes);
+                            renderer.samplesPerFrame, Math.max(minFrames, soundFloor), outputBurst) * frameBytes);
                     created = renderer.createAudioTrack(renderer.channelConfig, renderer.sampleRate, capacityBytes, lowLatency);
                     publishTrackWithCurrentGain(created);
                     renderer.setReserve(capacityBytes / frameBytes);
                     // The framework may refuse the fast path. Such a track runs on the normal mixer, whose
                     // period is far above two packets, so the buffer must not go below its own minimum.
                     perfMode = renderer.trackPerformanceMode();
-                    floorFrames = AudioBufferPolicy.trackFloorFrames(Build.VERSION.SDK_INT, perfMode, lowLatency,
-                            renderer.samplesPerFrame, minFrames, outputBurst);
+                    floorFrames = Math.max(AudioBufferPolicy.trackFloorFrames(Build.VERSION.SDK_INT, perfMode, lowLatency,
+                            renderer.samplesPerFrame, minFrames, outputBurst), soundFloor);
                     boolean fast = AudioBufferPolicy.trackIsFast(Build.VERSION.SDK_INT, perfMode, lowLatency);
                     int actual = created.setBufferSizeInFrames(Math.max(bufferSize / frameBytes, floorFrames));
                     int granted = actual > 0 ? actual : created.getBufferSizeInFrames();
@@ -258,16 +231,19 @@ final class AudioTrackBackend {
                             AudioBufferPolicy.maxReserveFrames(renderer.sampleRate));
                     renderer.setReserve(granted);
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    AudioDeviceInfo preferred = renderer.preferredOutputDevice();
-                    if (preferred != null) {
-                        if (!created.setPreferredDevice(preferred)) {
-                            LimeLog.warning("AudioTrack: Android refused the preferred output before playback");
-                        }
-                    }
+                AudioDeviceInfo preferred = renderer.preferredOutputDevice();
+                boolean accepted = preferred == null || created.setPreferredDevice(preferred);
+                if (!accepted) LimeLog.warning("AudioTrack: Android refused the preferred output before playback");
+                if (renderer.playbackStopping()) {
+                    release();
+                    return -2;
                 }
                 created.play();
-                beginRouteChecks();
+                if (renderer.playbackStopping()) {
+                    release();
+                    return -2;
+                }
+                beginRouteChecks(preferred, accepted);
 
                 // Successfully created working AudioTrack. We're done here.
                 LimeLog.info("Audio track configuration: " + bufferSize + " " + lowLatency + ", buffer " + renderer.reserveFrames +
@@ -280,6 +256,7 @@ final class AudioTrackBackend {
             } catch (Exception e) {
                 // Try to release the AudioTrack if we got far enough
                 e.printStackTrace();
+                stopRouteChecks();
                 AudioTrack failed;
                 synchronized (gainLock) {
                     failed = track;
@@ -324,7 +301,10 @@ final class AudioTrackBackend {
         int offset = 0;
         boolean recreated = false;
         while (offset < length) {
+            if (renderer.playbackStopping()) return false;
             int written = renderer.writeAudioTrack(audioData, offset, length - offset);
+            // pause/flush can return a short write, no progress, or even DEAD_OBJECT.
+            if (renderer.playbackStopping()) return false;
             if (written > 0 && written <= length - offset) {
                 if (samplesWritten == 0) {
                     firstWrittenAtMs = renderer.uptimeMillis();
@@ -362,12 +342,13 @@ final class AudioTrackBackend {
     }
 
     boolean recreate() {
+        if (renderer.playbackStopping()) return false;
         release();
         if (renderer.setupAudioTrack() != 0) {
             return false;
         }
         // Also after an earlier attempt failed and closed the session with the old track.
-        if (audioFxWanted) {
+        if (audioFxWanted && !renderer.playbackStopping()) {
             setAudioFxSession(true);
         }
         return true;
@@ -375,7 +356,7 @@ final class AudioTrackBackend {
 
     boolean checkStalledPlaybackHead(long now) {
         AudioTrack current = track;
-        if (headAdvanced || current == null || samplesWritten == 0 || stalledHeadRecreated) {
+        if (headAdvanced || current == null || samplesWritten == 0 || stalledHeadRecreated || renderer.playbackStopping()) {
             return false;
         }
         int head;
@@ -390,7 +371,7 @@ final class AudioTrackBackend {
             return false;
         }
         long stalledMs = now - firstWrittenAtMs;
-        if (stalledMs < STALLED_HEAD_RECREATE_MS || now < nextRecreateAt) {
+        if (stalledMs < STALLED_HEAD_RECREATE_MS || now < nextRecreateAt || renderer.playbackStopping()) {
             return false;
         }
         stalledHeadRecreated = true;
@@ -426,10 +407,19 @@ final class AudioTrackBackend {
 
     void tune(long now) {
         AudioTrack current = track;
-        if (current == null) return;
-        if (routeChecks > 0) {
+        if (current == null || renderer.playbackStopping()) return;
+        if (surround != null && surround.due()) {
             renderer.refreshRoute(-1);
-            routeChecks--;
+            if (renderer.playbackStopping() || current != track) return;
+            String reason = surround.settledReason();
+            if (reason != null && !routeReopened && now >= nextRecreateAt) {
+                // Release the old track first: opening both may itself consume the last direct output.
+                routeReopened = true;
+                delayNextRecreate(now);
+                boolean opened = renderer.recreateAudioTrack();
+                LimeLog.info("Surround route: reopen=" + reason + " success=" + opened);
+                return;
+            }
         }
         int underruns = current.getUnderrunCount();
         if (renderer.bufferPolicy != null) {
@@ -451,7 +441,7 @@ final class AudioTrackBackend {
     }
 
     private void report(int underruns) {
-        if (routeChecks == 0) renderer.resolveRoute(-1);
+        if (surround == null || !surround.due()) renderer.resolveRoute(-1);
         ProblemReport.setAudioDiagnostics(AudioOutputSupport.trackDiagnostics(
                 renderer.sampleRate, renderer.channels, renderer.samplesPerFrame,
                 track.getBufferSizeInFrames(), track.getBufferCapacityInFrames(), underruns,
@@ -474,6 +464,7 @@ final class AudioTrackBackend {
     }
 
     void release() {
+        stopRouteChecks();
         setAudioFxSession(false);
         AudioTrack oldTrack;
         synchronized (gainLock) {
@@ -488,6 +479,7 @@ final class AudioTrackBackend {
     }
 
     private String pathDetails() {
+        int listedChannels = surround == null ? 0 : surround.listedChannels;
         return ", perfMode=" + AudioBufferPolicy.perfModeName(perfMode) + ", outputBurst=" + outputBurst +
                 ", minBufferFrames=" + minBufferFrames + ", floorFrames=" + floorFrames +
                 (listedChannels > 0 ? ", outputListedMaxChannels=" + listedChannels : "") +

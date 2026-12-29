@@ -5,6 +5,8 @@ import android.content.SharedPreferences;
 import android.preference.Preference;
 import android.preference.PreferenceManager;
 
+import com.limelight.binding.audio.AudioPassthrough;
+
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -35,10 +37,49 @@ public class UnusedSettingTagsTest {
     }
 
     @Test @Config(sdk = 30)
-    public void frontBufferNamesTheSettingThatPreventsDirectDrawing() {
+    public void directToScreenNeedsAndroid12() {
+        prefs.edit().putString("video_format", "forcepyrowave").commit();
+        assertEquals("Needs Android 12 or later.", reason(PreferenceConfiguration.DIRECT_TO_SCREEN_PREF_STRING));
+    }
+
+    @Test @Config(sdk = 34)
+    public void directToScreenIsUsedOnlyWhereTheLayerIs() {
+        String key = PreferenceConfiguration.DIRECT_TO_SCREEN_PREF_STRING;
+        for (String[] pacing : new String[][] {{"ultra", null}, {"balanced", null}, {"latency", "Not used with Low latency"},
+                {"cap-fps", "Not used with Balanced with a frame rate limit"},
+                {"smoothness", "Not used with Smoothest video (more delay)"}}) {
+            prefs.edit().clear().putString("video_format", "forcepyrowave").putString("frame_pacing", pacing[0]).commit();
+            assertEquals(pacing[0], pacing[1], reason(key));
+        }
+        prefs.edit().putString("frame_pacing", "balanced")
+                .putString(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING, "automatic").commit();
+        assertEquals("Not used with Frame generation on this device", reason(key));
+        // Ultra low latency has no predicted pictures
+        prefs.edit().putString("frame_pacing", "ultra").commit();
+        assertNull(reason(key));
+        // Unlocked above the screen's refresh Balanced goes by the PC's frame times, Ultra low latency still as they come
+        prefs.edit().putBoolean("checkbox_unlock_fps", true).putString("list_fps", "500").commit();
+        assertNull(reason(key));
+        prefs.edit().putString("frame_pacing", "balanced").remove(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING).commit();
+        assertEquals("Not used with Show all frame rates", reason(key));
+        prefs.edit().putBoolean("checkbox_unlock_fps", false).putString("frame_pacing", "ultra").commit();
+        prefs.edit().putBoolean(PreferenceConfiguration.FRAME_WARP_PREF_STRING, true).commit();
+        assertEquals("Not used with Frame Warp", reason(key));
+    }
+
+    @Test @Config(sdk = 34)
+    public void directToScreenNamesTheSettingThatPreventsIt() {
         com.limelight.binding.video.DisplayFrameRatePolicy.vrrOfferedOverride = true;
         try {
-            String key = PreferenceConfiguration.VULKAN_FRONT_BUFFER_PREF_STRING;
+            String key = PreferenceConfiguration.DIRECT_TO_SCREEN_PREF_STRING;
+            assertEquals("Not used without PyroWave", reason(key));
+            prefs.edit().putString("video_format", "forcepyrowave").putString("frame_pacing", "ultra").commit();
+            assertNull(reason(key));
+            prefs.edit().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, true).commit();
+            assertEquals("Not used with Variable refresh rate", reason(key));
+            prefs.edit().putString(key, "off").commit();
+            assertNull("off", reason(key));
+            prefs.edit().clear().putString("frame_pacing", "latency").putString(key, "fastest").commit();
             assertEquals("Not used without Render through Vulkan", reason(key));
             prefs.edit().putBoolean(PreferenceConfiguration.VULKAN_RENDER_PREF_STRING, true).commit();
             assertNull(reason(key));
@@ -50,7 +91,10 @@ public class UnusedSettingTagsTest {
                     .putBoolean(PreferenceConfiguration.VULKAN_RENDER_PREF_STRING, false).commit();
             assertEquals("Not used with Variable refresh rate", reason(key));
             prefs.edit().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, false).commit();
-            assertEquals("Not used without Low latency", reason(key));
+            assertNull("Balanced PyroWave falls back to the direct layer", reason(key));
+            prefs.edit().putBoolean(PreferenceConfiguration.FRAME_WARP_PREF_STRING, true).commit();
+            assertEquals("Not used with Frame Warp", reason(key));
+            prefs.edit().putBoolean(PreferenceConfiguration.FRAME_WARP_PREF_STRING, false).commit();
             for (String latency : new String[] {"latency", "ultra"}) {
                 prefs.edit().putString("frame_pacing", latency).commit();
                 assertNull(latency, reason(key));
@@ -117,6 +161,29 @@ public class UnusedSettingTagsTest {
         prefs.edit().putBoolean("checkbox_mute_audio", true).commit();
         assertTrue(reason("checkbox_audio_passthrough").startsWith("Not used with "));
         assertTrue(reason("checkbox_mute_on_focus_loss").startsWith("Not used with "));
+    }
+
+    @Test
+    public void onlyMuteRulesOutTheSoundBufferBeforeTheStreamStarts() {
+        String key = PreferenceConfiguration.SOUND_BUFFER_PREF_STRING;
+        assertNull(reason(key));
+        prefs.edit().putBoolean(PreferenceConfiguration.MUTE_AUDIO_PREF_STRING, true).commit();
+        assertEquals("Not used with Mute audio", reason(key));
+        prefs.edit().putBoolean(PreferenceConfiguration.MUTE_AUDIO_PREF_STRING, false)
+                .putBoolean(PreferenceConfiguration.AUDIO_PASSTHROUGH_PREF_STRING, true)
+                .putString(PreferenceConfiguration.AUDIO_PASSTHROUGH_FORMAT_PREF_STRING, "ac3").commit();
+        // Even a Dolby output cannot pass through an explicit AC3 request with 7.1 speakers.
+        prefs.edit().putString(PreferenceConfiguration.AUDIO_CONFIG_PREF_STRING, "71")
+                .putString(key, "120").commit();
+        int ac3 = AudioPassthrough.selectedCodec("ac3");
+        assertEquals(0, AudioPassthrough.requestedCodecs(ac3, ac3, 8));
+        assertNull(reason(key));
+        // Stereo can fall back to decoded sound too, depending on the output and the PC.
+        prefs.edit().putString(PreferenceConfiguration.AUDIO_CONFIG_PREF_STRING, "2").commit();
+        assertEquals(0, AudioPassthrough.requestedCodecs(0, ac3, 2));
+        assertNull(reason(key));
+        prefs.edit().putString(PreferenceConfiguration.AUDIO_PASSTHROUGH_FORMAT_PREF_STRING, "auto").commit();
+        assertNull(reason(key));
     }
 
     /**

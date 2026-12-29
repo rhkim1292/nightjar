@@ -108,12 +108,13 @@ final class ControllerSlotRouter {
                 joyConPeer.reservedControllerNumber = true;
                 context.reservedControllerNumber = false;
             }
-            // Out of the map first, so a built-in device no longer holds player 1 in the mask.
-            handler.inputDeviceContexts.remove(deviceId);
-            handler.gamepad.clearTouchDevice(deviceId);
-            invalidateActiveMask();
             boolean reannouncePeer = joyConPeer != null && joyConPeer.assignedControllerNumber && !handler.stopped &&
                     handler.inputDeviceContexts.containsKey(joyConPeer.id);
+            // Out of the map first, so a built-in device no longer holds player 1 in the mask.
+            handler.lifecycle.detachController(deviceId, context,
+                    reannouncePeer && joyConPeer.inputDevice != null ? joyConPeer : null);
+            handler.gamepad.clearTouchDevice(deviceId);
+            invalidateActiveMask();
             releaseControllerNumber(context, reannouncePeer);
             context.destroy();
             handler.motion.resumeOnscreenMotion();
@@ -153,7 +154,6 @@ final class ControllerSlotRouter {
         // Migrate the existing context into this new one by moving any stateful elements
         ControllerHandler.InputDeviceContext newContext = handler.createInputDeviceContextForDevice(device);
         newContext.migrateContext(existingContext);
-        handler.inputDeviceContexts.put(deviceId, newContext);
         invalidateActiveMask();
     }
 
@@ -564,6 +564,7 @@ final class ControllerSlotRouter {
                 return;
             }
         }
+        if (slot == 0 && handler.prefConfig.reportDeviceBattery) announceOnscreenPadAgain();
     }
 
     boolean hasBuiltInPlayerOne() {
@@ -617,12 +618,8 @@ final class ControllerSlotRouter {
 
     void sendOnscreenPadArrival() {
         short caps = onscreenPadCapabilities();
-        handler.conn.sendControllerArrivalEvent((byte) 0, handler.getActiveControllerMask(), onscreenPadType(),
-                onscreenPadButtons(), caps);
-        if ((caps & MoonBridge.LI_CCAP_BATTERY_STATE) != 0) {
-            handler.backgroundThreadHandler.removeCallbacks(handler.defaultContext.batteryStateUpdateRunnable);
-            handler.backgroundThreadHandler.post(handler.defaultContext.batteryStateUpdateRunnable);
-        }
+        handler.lifecycle.announceWithBattery(handler.defaultContext, handler.getActiveControllerMask(),
+                onscreenPadType(), onscreenPadButtons(), caps, (caps & MoonBridge.LI_CCAP_BATTERY_STATE) != 0);
     }
 
     /** Device motion capabilities available to the on-screen pad when fallback is on and no physical pad uses them (#235). */

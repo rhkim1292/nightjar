@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">Повна кольоровість</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">Зсуває останній кадр під час повороту камери мишею чи правим стіком для миттєвого візуального відгуку. Потрібна підтримка ПК (використовує HDR10 на екранах Dolby Vision).</string>
+    <string name="summary_frame_warp">Робить повороти камери швидшими. Зображення рухається за мишею або стіком, перш ніж надійде наступний кадр із ПК. Rubylight спершу вивчає кожну гру, тому починає працювати після невеликої гри. Може замінити масштабування. Потрібен сумісний ПК.</string>
     <string name="title_motion_cover">Згладжувати втрачені кадри</string>
-    <string name="summary_motion_cover">Коли кадри губляться, останній і далі рухається разом із камерою, а не завмирає. Персонажі зберігають позу, а краї можуть розмиватися. Потрібна підтримка ПК.</string>
+    <string name="summary_motion_cover">Для слабого Wi-Fi або мобільного з’єднання. Коли кадр губиться, зображення продовжує рухатися разом із камерою, а не завмирає. Краї можуть розмиватися. Нічого не робить при стабільному з’єднанні. Потрібен сумісний ПК.</string>
     <string name="motion_cover_unavailable">«Згладжувати втрачені кадри» вимкнено для цієї трансляції: %1$s</string>
     <string name="motion_cover_replaces_upscaling">«Згладжувати втрачені кадри» виводить зображення без апскейлінгу.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: зафіксовано %1$s пікс./відлік, затримка %2$s мс, зсув %3$s пікс. (пік %4$s)</string>
@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">Контролери</string>
     <string name="title_checkbox_vibrate_fallback">Вібрація пристрою замість контролера</string>
     <string name="summary_checkbox_vibrate_fallback">Вібрувати цим пристроєм для Гравця 1, коли контролер не має вібромоторів.</string>
+    <string name="title_checkbox_vibrate_always">Завжди вмикати вібрацію на цьому пристрої</string>
+    <string name="summary_checkbox_vibrate_always">Відчувайте вібрацію гравця 1 тут, навіть коли вібрує контролер. Увімкніть, якщо двигуни контролера слабкі чи зламані.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Сила вібрації пристрою</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Сила резервної вібрації пристрою.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
@@ -357,7 +359,7 @@
     <string name="upscaling_sharpness_value">%1$d%%</string>
     <string name="upscaling_direct">Вимкнено (прямий вивід)</string>
     <string name="title_vulkan_render">Рендеринг через Vulkan</string>
-    <string name="summary_vulkan_render">Використовує Vulkan для сумісних оверлеїв із генерацією кадрів або щоб випробувати передній буфер. Вимикає масштабування й може збільшити затримку.</string>
+    <string name="summary_vulkan_render">Використовує Vulkan для сумісних оверлеїв із генерацією кадрів або для «Найшвидше, можливі розриви» у «Прямо на екран». Вимикає масштабування й може збільшити затримку.</string>
     <string name="vulkan_render_fallback">Рендеринг через Vulkan не використовується. %1$s</string>
     <string name="vulkan_reason_pyrowave">Відео PyroWave його не використовує.</string>
     <string name="vulkan_reason_api">Потрібен Android 10 або новіший.</string>
@@ -507,6 +509,7 @@
     <string name="summary_hdr_shield_firmware_update">Оновіть прошивку NVIDIA SHIELD Android TV, щоб увімкнути HDR</string>
     <string name="full_range_vulkan_switched">Декодер відкинув повний діапазон кольорів. Увімкнено Vulkan, щоб чорний був правильним.</string>
     <string name="full_range_vulkan_unavailable">Цей пристрій не показує повний діапазон кольорів, тому темні ділянки можуть виглядати інакше.</string>
+    <string name="launch_warning_split_controllers">Для двох геймпадів виберіть «Окремі гравці» в налаштуваннях геймпадів Nightjar і вкажіть окремий геймпад у кожній грі.</string>
     <string name="launch_warning_virtual_display_unavailable">Віртуальний дисплей ПК недоступний, тому ця трансляція показує його фізичний дисплей.</string>
     <string name="launch_warning_virtual_display_disabled_by_client">Цей пристрій запросив власний дисплей ПК, тому трансляція не використовує віртуальний дисплей.</string>
     <string name="frame_warp_update_host">Frame Warp вимкнено: потрібна поточна версія Nightjar і застосунку для трансляції на ПК.</string>
@@ -551,7 +554,7 @@
     <string name="wake_relay_unreachable">Nightjar не вдалося зв’язатися з ретранслятором пробудження (%1$s). Переконайтеся, що він увімкнений і в мережі, і спробуйте ще раз.</string>
     <string name="wake_relay_elsewhere">Ретранслятор пробудження (%1$s) не в тій самій мережі, що %2$s, тому не зміг його розбудити.</string>
     <string name="wake_relay_network">Nightjar не вдалося відкрити з’єднання в цій мережі. Перевірте підключення до інтернету й спробуйте ще раз.</string>
-    <string name="wake_relay_none">%1$s поки не можна розбудити з-поза домашньої мережі. Щоб будити його віддалено, відкрийте Nightjar на постійно ввімкненому комп’ютері вдома й увімкніть «Ретранслятор віддаленого пробудження» в розділі «Налаштування › Трансляція».</string>
+    <string name="wake_relay_none">%1$s поки не можна розбудити з-поза домашньої мережі. Щоб будити його віддалено, відкрийте Nightjar на постійно ввімкненому комп’ютері або Android TV вдома й увімкніть «Ретранслятор віддаленого пробудження» в розділі «Налаштування › Трансляція».</string>
     <string name="settings_section_controller">Контролер</string>
     <string name="controller_editor_summary">Стіки, курки, вібрація, рух і кнопки</string>
     <string name="controller_settings_menu">Налаштування контролера</string>
@@ -716,10 +719,8 @@
     <string name="decoder_cpu_warmup_balanced">Збалансований</string>
     <string name="decoder_cpu_warmup_strong">Сильний</string>
     <string name="decoder_cpu_warmup_sustained">Постійний (швидко розряджає батарею)</string>
-    <string name="title_vulkan_front_buffer">Передній буфер Vulkan</string>
-    <string name="summary_vulkan_front_buffer">З «Низька затримка» та «Наднизька затримка» PyroWave або «Рендеринг через Vulkan» можуть малювати прямо в зображення, що вже на екрані. Вимкніть, якщо бачите розриви зображення або користуєтеся оверлеєм для генерації кадрів.</string>
     <string name="vulkan_front_buffer_unavailable">Для цієї трансляції Nightjar використовує стандартне виведення відео.</string>
-    <string name="vulkan_front_buffer_compression_unconfirmed">Драйвер GPU не вимкнув стиснення буфера кадру. Вимкніть «Передній буфер Vulkan», якщо на лінії розриву з’являться артефакти.</string>
+    <string name="vulkan_front_buffer_compression_unconfirmed">Драйвер GPU не вимкнув стиснення буфера кадру. Установіть для «Прямо на екран» значення «Увімкнено», якщо на лінії розриву з’являться артефакти.</string>
     <string name="title_phase_lock">Фазова синхронізація екрана</string>
     <string name="summary_phase_lock">Повідомляє сумісному ПК, коли оновлюється екран, щоб кадри надходили безпосередньо перед показом: менше затримки й ривків. Вимкніть, лише якщо частота оновлення екрана нестабільна.</string>
     <string name="title_wifi_keepawake">Не давати Wi-Fi засинати</string>
@@ -1159,7 +1160,7 @@
     <string name="conn_metered_bitrate">Тому бітрейт тут нижчий. Змінити його можна в налаштуваннях: «%1$s».</string>
     <string name="pacing_ultra">Наднизька затримка</string>
     <string name="title_frame_generation">Генерація кадрів на цьому пристрої</string>
-    <string name="summary_frame_generation">Заповнює вільні оновлення екрана передбаченими кадрами: 60 fps рухаються плавніше на екрані 120 Гц без додаткової затримки. У швидких сценах можливі дрібні помилки, а навантаження на графіку й витрата батареї зростають. «Автоматично» обирає найшвидший спосіб знайти рух. Не використовується з режимом «Низька затримка».</string>
+    <string name="summary_frame_generation">Робить рух плавнішим, коли екран швидший за потік, наприклад 60 fps на 120 Гц. Це не прискорює відгук керування. Коли Frame Warp увімкнено, ваші власні повороти згладжує Frame Warp. Інші рухи камери, наприклад крок убік або катсцени, можуть виглядати менш плавно. У швидких сценах можливі дрібні помилки, а енергоспоживання зростає. Потрібна рівномірність кадрів «Збалансовано», яка може додати трохи затримки.</string>
     <string name="frame_generation_unavailable">Генерацію кадрів вимкнено для цієї трансляції: %1$s</string>
     <string name="frame_generation_reason_slow">графічному чипу потрібно на це забагато часу</string>
     <string name="frame_generation_reason_search">на цьому графічному чипі не працює жоден пошук руху</string>
@@ -1188,4 +1189,13 @@
     <string name="ws_access_full">Повний доступ</string>
     <string name="ws_access_allow">Дозволити</string>
     <string name="ws_access_confirm">Дозволити «%1$s» для режиму «Робота» на цьому ПК?</string>
+    <string name="title_direct_to_screen">Прямо на екран</string>
+    <string name="direct_to_screen_on">Увімкнено (Рекомендовано)</string>
+    <string name="direct_to_screen_fastest">Найшвидше, можливі розриви</string>
+    <string name="summary_direct_to_screen">PyroWave передає кожен кадр прямо на екран, а не ставить його в чергу Android. «Найшвидше, можливі розриви» малює в зображення на екрані в режимах «Низька затримка» та «Наднизька затримка»; для H.264, HEVC і AV1 потрібен «Рендеринг через Vulkan». Виберіть «Вимкнено», якщо оверлей для генерації кадрів перестав працювати.</string>
+    <string name="title_checkbox_wake_relay">Ретранслятор віддаленого пробудження</string>
+    <string name="summary_checkbox_wake_relay">Дозволяє спареним віддаленим пристроям будити сплячі ПК у цій локальній мережі через цей телевізор без переадресації портів. Працює у фоновому режимі з тихим сповіщенням і призупиняється під час стріму. На ПК також увімкніть «Ретранслятор віддаленого пробудження» та «Гра через інтернет» і дозвольте «Керування хостом» для цього телевізора.</string>
+    <string name="wake_relay_host_running">Працює у фоновому режимі.</string>
+    <string name="wake_relay_host_paused">Призупинено під час стріму.</string>
+    <string name="wake_relay_host_turn_off">Вимкнути</string>
 </resources>

@@ -5,6 +5,7 @@
 #[cfg(test)]
 use std::cell::Cell;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, OnceLock};
 
@@ -59,6 +60,31 @@ pub type GameSheet = fn(u64, &str, &[(&str, bool)], &str) -> Option<crate::ui::M
 
 /// Factory hook that opens the persistent cryptographic PIN store under a data directory.
 pub type PinStoreHook = fn(&Path) -> Arc<dyn PinStoreBackend>;
+
+/// Only a launcher that owns a writable store can manage this device's memberships.
+pub struct PrivateNetworks {
+    pub tailscale: bool,
+    pub zerotier: bool,
+    pub configure: fn(&str, &str, bool) -> Result<(), String>,
+    pub remove: fn(&str) -> Result<(), String>,
+    pub status: fn() -> String,
+    pub sign_in: fn(&str) -> Result<(), String>,
+    /// Fetches a fresh sign-in link for a signed-out profile.
+    pub login_again: fn(&str) -> Result<String, String>,
+}
+
+pub static PRIVATE_NETWORKS: OnceLock<PrivateNetworks> = OnceLock::new();
+
+static LOGIN_GENERATION: AtomicUsize = AtomicUsize::new(0);
+
+/// Invalidate a revealed sign-in code even if the app draws no frames while hidden.
+pub fn hide_network_login() {
+    LOGIN_GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+pub(crate) fn login_generation() -> usize {
+    LOGIN_GENERATION.load(Ordering::Relaxed)
+}
 
 /// Callbacks provided by `nightjar-desktop` (or `nightjar-webos`) at startup for hardware/platform queries.
 #[derive(Clone, Copy)]
