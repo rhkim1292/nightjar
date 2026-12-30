@@ -1190,7 +1190,8 @@ fn scrolling_with_a_finger_leaves_the_fold_alone() {
     for _ in 0..2 {
         let (fold, rows) = (fold_words(&f), f.l.settings_view.drawn.clone());
         assert!(fold.is_some(), "{:?}", f.drawn);
-        let y = |step: i32| Pos2::new(395.0, 440.0 - 50.0 * step as f32);
+        // Below the touchpad preview, which takes a finger's drag for itself.
+        let y = |step: i32| Pos2::new(395.0, 530.0 - 50.0 * step as f32);
         f.frame(finger(y(0), egui::TouchPhase::Start));
         for step in 1..=6 {
             f.frame(finger(y(step), egui::TouchPhase::Move));
