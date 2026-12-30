@@ -24,11 +24,11 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 /**
- * The stream menu, shown as the Control Center over the stream ({@link ControlCenterDock}): the game over the stream's
- * mode in its header, a rail of modules, and the selected module's page of cards and rows as the shared model sorts
- * them ({@link ControlCenterModel}, the same one desktop Nightjar draws from).
+ * The stream menu, shown as the Control Center over the stream ({@link ControlCenterDock}): first one row at the bottom of the game with
+ * Return to stream in its middle ({@link StreamMenuLinePage}), behind its More the modules in a grid, and behind each the module's page
+ * of cards and rows as the shared model sorts them ({@link ControlCenterModel}, the same one desktop Nightjar draws from).
  * Return to stream and the ways out of the session stand under every page. The overlay, the host's page,
- * the shortcuts and their editor open one level down, and Back there returns to the module. Y, X, LB and RB run the
+ * the shortcuts and their editor open one level down, and Back there returns to where they were opened. Y, X, LB and RB run the
  * cards that show them, on whichever module they are. Items a host or this stream cannot use are left out.
  */
 public final class StreamMenu {
@@ -36,9 +36,9 @@ public final class StreamMenu {
         KEYBOARD, PC_KEYBOARD, SYSTEM_KEYS, OVERLAY, MICROPHONE, NIGHT_MODE, HEADPHONE_SURROUND, PARTY_MIX,
         AUDIO_HAPTICS, MIC_INPUT_DEVICE, WAVEFORM_HAPTICS,
         TOUCH_MODE, MOUSE_CURSOR, CONTROLLER_MOUSE, ONSCREEN_CONTROLS, CONTROLS_LAYOUT, MIC_BUTTON, MENU_BUTTON, GAME_CONTROLS, KEYBOARD_KEYS,
-        VIDEO_SCALING, DEVICE_FRAME_GENERATION, COLOR_LUT, PICTURE_POSITION, FLIP_SCREEN, ZOOM, ZOOM_RESET, MAGNIFIER, OVERLAY_PAGE, PICTURE_IN_PICTURE, VIDEO_OUTPUT,
+        VIDEO_SCALING, DEVICE_FRAME_GENERATION, COLOR_LUT, PICTURE_POSITION, FLIP_SCREEN, ZOOM, MAGNIFIER, OVERLAY_PAGE, PICTURE_IN_PICTURE, VIDEO_OUTPUT,
         BITRATE, RATE_CHANGE, AUTOMATIC_QUALITY, AUTOMATIC_BITRATE, FRAME_GENERATION, GAME_FRAME_RATE,
-        HOST_MENU, SERVER_COMMANDS, CLIPBOARD_SEND, CLIPBOARD_RECEIVE, IMAGE_CLIPBOARD_SEND, IMAGE_CLIPBOARD_RECEIVE,
+        HOST_MENU, SERVER_COMMANDS, CLIPBOARD_SEND, CLIPBOARD_RECEIVE,
         USB_DEVICES, CONTROLLER_SETTINGS, GUESTS, FILES, HOST_WEB_UI, HOST_STATUS, UPDATE_HOST,
         PRIVACY_CURTAIN, STREAM_MUTE, SWITCH_DISPLAY, SCREENSHOT, KEEP_PLAYING,
         RECONNECT, DISCONNECT, CONFIRM_DISCONNECT, QUIT_GAME, END_SESSION, END_HOST_SESSION, CLOSE_GAME,
@@ -46,7 +46,7 @@ public final class StreamMenu {
         OVERLAY_OFF, OVERLAY_MICRO, OVERLAY_COMPACT, OVERLAY_STATISTICS, OVERLAY_DEBUG,
         OVERLAY_TOP_LEFT, OVERLAY_TOP_RIGHT, OVERLAY_BOTTOM_LEFT, OVERLAY_BOTTOM_RIGHT,
         OVERLAY_COPY, STREAM_DIAGNOSTICS, STREAM_HEALTH, LATENCY_TEST, PROBLEM_REPORT, SPLIT_SCREEN,
-        SPLIT_SELECTOR, SPLIT_LAYOUT, SPLIT_OUTPUT, SPLIT_MICROPHONE, MORE
+        SPLIT_SELECTOR, SPLIT_LAYOUT, SPLIT_OUTPUT, SPLIT_MICROPHONE, MORE, PICTURE
     }
 
     public enum Section {
@@ -61,7 +61,7 @@ public final class StreamMenu {
         }
     }
 
-    /** {@code MAIN} is the selected module's own page; the others open one level down from it. */
+    /** {@code MAIN} is the first page and what its More leads to; the others open one level down from it. */
     public enum Page { MAIN, SHORTCUTS, EDITOR, OVERLAY, NATIVE }
 
     /** Exposes the Overlay and diagnostics page items for unit tests without expanding package visibility. */
@@ -70,7 +70,7 @@ public final class StreamMenu {
     }
 
     /**
-     * Remember the last module under More. An ordinary opening starts on the short page.
+     * Remember the last module under More. An ordinary opening starts on the first page.
      * A switch to the other side of a split screen can explicitly open a module.
      */
     public static final class Session {
@@ -109,6 +109,14 @@ public final class StreamMenu {
          * when nothing could be sent. With no way to send it the slider is left out.
          */
         public java.util.function.IntUnaryOperator bitrateChange;
+        /** A bitrate the player set, or an Undo of one, is still on its way: {@link #bitrateKbps} may not say it yet. */
+        public boolean bitrateBusy;
+        /**
+         * Undo: who sets the bitrate, and to which one, as they were (0 leaves the rate to them). It counts over what is still on its
+         * way, and whatever the player sets after it counts over this. Null sends both through {@link #bitrateModeChange} and
+         * {@link #bitrateChange}.
+         */
+        public java.util.function.ObjIntConsumer<StreamMenuModel.LiveBitrate> bitrateRestore;
         /** The PC has not said yet what it counts the stream's bitrate as: the slider shows it disabled. */
         public boolean bitrateWaiting;
         /** The row under the slider for a bitrate the player set, in its words of now; it answers null for no row. */
@@ -233,6 +241,9 @@ public final class StreamMenu {
         public boolean privacyCurtainBusy;
         /** Frame generation on this device can be chosen: not in split screen, which has none. */
         public boolean deviceFrameGeneration;
+        /** The current device frame generation choice for the unified Frame generation entry. */
+        public com.limelight.preferences.FrameGenerationChoice deviceFrameGenerationChoice
+                = com.limelight.preferences.FrameGenerationChoice.OFF;
         /** Lossless Scaling on the PC ({@code HostCapabilities.Feature.FRAME_GENERATION}); null leaves it out. */
         public StreamMenuFrameGeneration frameGeneration;
         /** Client-side local stream audio volume (0..100) and mute (works on every host). */
@@ -288,7 +299,7 @@ public final class StreamMenu {
         public boolean keepsMenuOpen() {
             return item == Item.SYSTEM_KEYS || item == Item.OVERLAY || item == Item.MICROPHONE || item == Item.NIGHT_MODE
                     || item == Item.HEADPHONE_SURROUND || item == Item.COLOR_LUT
-                    || item == Item.PRIVACY_CURTAIN || item == Item.STREAM_MUTE || item == Item.FRAME_GENERATION;
+                    || item == Item.PRIVACY_CURTAIN || item == Item.STREAM_MUTE;
         }
 
         public boolean opensPage() {
@@ -343,7 +354,7 @@ public final class StreamMenu {
         render(target, options.get(), null, false);
     }
 
-    /** A wheel shortcut and the first page open the same live control on Picture. */
+    /** A wheel shortcut opens the live control on Picture, as the first page's tile does where it cannot set the bitrate itself. */
     public void openQuality(Item item) {
         if (item != Item.BITRATE && item != Item.RATE_CHANGE) return;
         if (rows.containsKey(item)) returnTo = item;
@@ -418,6 +429,7 @@ public final class StreamMenu {
 
         /** Closes the menu and presses {@code keys} on the PC once the stream has focus again. */
         void send(int[] keys);
+        default void send(KeyboardShortcuts.Shortcut shortcut) { send(shortcut.keys()); }
     }
 
     static final List<String> FALLBACK_FOOTER = StreamMenuCatalog.FALLBACK_FOOTER;
@@ -435,10 +447,17 @@ public final class StreamMenu {
     private final ControlCenterDock dock;
     private final ControlCenterPage view;
     private final StreamMenuModulePage modulePage;
+    private final StreamMenuLinePage linePage;
     private final StreamMenuShortcutsPage shortcutsPage;
     private final Map<Item, MaterialButton> rows = new EnumMap<>(Item.class);
     private Page page = Page.MAIN;
-    private boolean more;
+
+    /** Where {@link Page#MAIN} is: its row, the row as the picture's slider, the modules behind More, or a module's page. */
+    private enum At { ROW, SLIDER, MODULES, MODULE }
+
+    private At at = At.ROW;
+    // Back goes from a module's page to the modules only where the way there led over them.
+    private boolean overModules;
     private Item returnTo = Item.MORE;
     private String module = ControlCenterModel.QUICK;
     private List<String> modules = new ArrayList<>();
@@ -465,7 +484,7 @@ public final class StreamMenu {
     /**
      * {@code radeon} reads and writes the host's Radeon settings for the native page; null leaves the panel out.
      * {@code shortcuts} enables the Shortcuts page from Quick. Null leaves its card out. {@code session}
-     * opens the Control Center on the module and card it was left on; null opens it on Quick.
+     * keeps the module and card it was left on for the next opening; null forgets them.
      */
     public StreamMenu(Activity activity, Supplier<Options> options, Listener listener, NativeMenuController radeon,
                       Shortcuts shortcuts, Session session) {
@@ -479,11 +498,10 @@ public final class StreamMenu {
         Options current = options.get();
         dock = new ControlCenterDock(activity, activity.getString(title(current.role)));
         view = dock.page();
-        dock.setOnClosing(this::remember);
         dock.setOnClosed(this::stopRadeon);
         dock.setKeyHandler(this::hotkey);
-        dock.setNavigation(this::select, this::step);
-        modulePage = new StreamMenuModulePage(activity, dock.getContext(), view, new StreamMenuModulePage.Host() {
+        dock.setNavigation(this::enter, this::step);
+        StreamMenuModulePage.Host host = new StreamMenuModulePage.Host() {
             @Override public Options current() {
                 return options.get();
             }
@@ -498,23 +516,30 @@ public final class StreamMenu {
             }
 
             @Override public void send(KeyboardShortcuts.Shortcut shortcut) {
-                shortcuts.send(shortcut.keys());
+                shortcuts.send(shortcut);
             }
 
             @Override public void addShortcut() {
                 shortcutsPage.edit(null);
             }
+        };
+        modulePage = new StreamMenuModulePage(activity, dock.getContext(), view, host);
+        linePage = new StreamMenuLinePage(activity, dock, host, () -> open(Page.OVERLAY), this::back);
+        // The player's last step on the slider still counts as they close the menu, and not where the stream closes it.
+        dock.setOnLeaving(() -> linePage.leave(true));
+        dock.setOnClosing(() -> {
+            linePage.leave(false);
+            remember();
         });
         shortcutsPage = new StreamMenuShortcutsPage(activity, view, shortcuts, this::back,
                 () -> render(Page.SHORTCUTS, options.get(), null, false),
                 () -> render(Page.EDITOR, options.get(), null, false));
         if (session != null && session.module != null) {
             module = session.module;
-            more = session.openModule;
+            if (session.openModule) at = At.MODULE;
             session.openModule = false;
         }
         render(Page.MAIN, current, null, false);
-        if (session != null && session.focused != null) dock.setStartFocus(rows.get(session.focused));
     }
 
     // The panel polls the host only while its page is on screen.
@@ -526,9 +551,9 @@ public final class StreamMenu {
         if (radeon != null) radeon.stop();
     }
 
-    // The module and the card the focus is on, for the next opening in this stream. It never opens on a way out.
+    // The module and the card the focus is on, for the next time it opens in this stream. It never starts on a way out.
     private void remember() {
-        if (session == null) return;
+        if (session == null || (page == Page.MAIN && at != At.MODULE)) return;
         session.module = module;
         Item focused = page == Page.MAIN ? currentFocusedItem() : null;
         session.focused = null;
@@ -560,16 +585,16 @@ public final class StreamMenu {
      * Null for an item this stream leaves out, or one on a subpage that is not open.
      */
     public MaterialButton reveal(Item item) {
-        // A primary shortcut to Quality leads to the control itself on Picture.
-        if (rows.get(item) != null && (more || (item != Item.BITRATE && item != Item.RATE_CHANGE && item != Item.RECONNECT))) {
+        // The first page's way to the bitrate and to the overlay's page leads to their own rows, as does one it has no room for.
+        if (rows.get(item) != null && (page != Page.MAIN || at == At.MODULE || (linePage.shows(rows.get(item)) && item != Item.BITRATE
+                && item != Item.RATE_CHANGE && item != Item.RECONNECT && item != Item.OVERLAY_PAGE))) {
             return rows.get(item);
         }
         String holder = model == null ? null : model.moduleOf(StreamMenuCatalog.id(item));
         if (holder == null) holder = localModuleOf(item);
         if (holder == null || !modules.contains(holder)) return null;
-        if (!more || page != Page.MAIN || !holder.equals(module)) {
-            more = true;
-            module = holder;
+        if (at != At.MODULE || page != Page.MAIN || !holder.equals(module)) {
+            goTo(holder);
             render(Page.MAIN, options.get(), null, false);
         }
         return rows.get(item);
@@ -581,7 +606,9 @@ public final class StreamMenu {
             case SCREENSHOT:
             case UPDATE_HOST:
             case KEEP_PLAYING: return ControlCenterModel.QUICK;
-            case SWITCH_DISPLAY: return ControlCenterModel.PICTURE;
+            case SWITCH_DISPLAY:
+            case DEVICE_FRAME_GENERATION:
+            case GAME_FRAME_RATE: return ControlCenterModel.PICTURE;
             case STREAM_MUTE: return ControlCenterModel.AUDIO;
             case PRIVACY_CURTAIN: return ControlCenterModel.PC;
             case SPLIT_SCREEN:
@@ -598,24 +625,29 @@ public final class StreamMenu {
         return model;
     }
 
-    /** The module whose page shows, by the model's key. */
+    /** The module whose page shows, by the model's key; behind the first page the one shown last. */
     public String module() {
-        return module;
+        return at == At.SLIDER ? ControlCenterModel.PICTURE : module;
     }
 
     /** The first page and Quick both show current stream warnings. */
     public boolean showsProblems() {
-        return page == Page.MAIN && (!more || ControlCenterModel.QUICK.equals(module));
+        return page == Page.MAIN && (onLine() || (at == At.MODULE && ControlCenterModel.QUICK.equals(module)));
     }
 
-    /** The rail: the modules that have something for this stream, in order. */
+    // The first page: its row of tiles or the picture's slider in it.
+    private boolean onLine() {
+        return at == At.ROW || at == At.SLIDER;
+    }
+
+    /** The modules that have something for this stream, in order. */
     public List<String> modules() {
         return new ArrayList<>(modules);
     }
 
-    /** The cards of the module's page, in order; null on a page a level down. */
+    /** The first page's row, Return to stream first, or the cards of the module's page in order; null on a page a level down. */
     public TileGrid grid() {
-        return page == Page.MAIN ? modulePage.grid() : null;
+        return page != Page.MAIN ? null : dock.line() != null ? dock.line() : modulePage.grid();
     }
 
     /** The line saying why the menu could not be laid out, or null when it could. */
@@ -623,13 +655,19 @@ public final class StreamMenu {
         return failure;
     }
 
-    /** Back retraces the path to the short page before dismissing the menu. */
+    /** Back retraces the path to the first page before dismissing the menu. */
     public void back() {
         switch (page) {
             case MAIN:
-                if (!more) dock.dismiss();
-                else {
-                    more = false;
+                if (onLine() && at == At.ROW) {
+                    dock.dismiss();
+                } else if (at == At.MODULE && overModules) {
+                    remember();
+                    at = At.MODULES;
+                    render(Page.MAIN, options.get(), null, false);
+                } else {
+                    if (at == At.MODULE) remember();
+                    at = At.ROW;
                     render(Page.MAIN, options.get(), returnTo, false);
                     returnTo = Item.MORE;
                 }
@@ -641,36 +679,51 @@ public final class StreamMenu {
         }
     }
 
-    /** Shows a module's page, as its entry on the rail does. A module the rail does not show changes nothing. */
-    public void select(String target) {
-        if (!modules.contains(target) || (more && target.equals(module) && page == Page.MAIN)) return;
-        boolean onRail = dock.railFocused();
-        more = true;
+    // From here Back leads over the modules if this did, else straight to the first page.
+    private void goTo(String target) {
+        overModules = at == At.MODULES || (at == At.MODULE && overModules);
+        at = At.MODULE;
         module = target;
+    }
+
+    /** Shows a module's page. One with nothing for this stream changes nothing. */
+    public void select(String target) {
+        if (!modules.contains(target) || (at == At.MODULE && target.equals(module) && page == Page.MAIN)) return;
+        goTo(target);
         render(Page.MAIN, options.get(), null, false);
-        // Stepping along the rail keeps the focus on the rail.
-        if (onRail) dock.focusRail();
+    }
+
+    // A module's tile was pressed: its page opens on the card it was left on.
+    private void enter(String target) {
+        Item last = session != null && target.equals(session.module) ? session.focused : null;
+        select(target);
+        MaterialButton card = last == null ? null : rows.get(last);
+        dock.setStartFocus(card);
+        if (card != null && !card.isInTouchMode()) card.requestFocus();
     }
 
     /** To the next module shown or the one before (LB/RB, the triggers, an arrow, a swipe), stopping at both ends. */
     public void step(boolean forward) {
         if (model == null || modules.isEmpty()) return;
-        int at = modules.indexOf(module);
-        if (at < 0) {
+        int now = modules.indexOf(module);
+        if (now < 0) {
             select(modules.get(0));
             return;
         }
-        int to = forward ? Math.min(at + 1, modules.size() - 1) : Math.max(0, at - 1);
-        if (!more || to != at) select(modules.get(to));
+        int to = forward ? Math.min(now + 1, modules.size() - 1) : Math.max(0, now - 1);
+        if (at != At.MODULE || to != now) select(modules.get(to));
     }
 
-    private void render(Page target, Options o, Item focus, boolean focusSlider) {
+    private void render(Page target, Options read, Item focus, boolean focusSlider) {
+        Options o = linePage.leave(true) ? options.get() : read;
+        linePage.see(o);
         page = target;
         stopRadeon();
         view.clear();
         rows.clear();
         entries = new ArrayList<>();
         modulePage.clear();
+        linePage.clear();
         shortcutsPage.clearViews();
         shortcutsPage.setHostPlatform(o.host != null ? o.host.hostPlatform : null);
         failure = null;
@@ -692,33 +745,38 @@ public final class StreamMenu {
             labels = null;
             refused = String.valueOf(e.getMessage());
         }
-        modules = new ArrayList<>();
-        if (model != null) {
-            for (String key : ControlCenterModel.MODULES) {
-                if (StreamMenuModulePage.shows(pageOf(key), offered, o)) modules.add(key);
-            }
-        }
-        if (modules.isEmpty()) modules.add(ControlCenterModel.QUICK);
-        if (!modules.contains(module)) module = modules.get(0);
-        dock.setRail(modules, module);
+        setModules(modulesOf(offered, o));
+        if (model == null) at = At.ROW;
+        if (at == At.SLIDER && !StreamMenuLinePage.editable(o)) at = At.ROW;
+        dock.setModules(modules, module, states(o));
+        dock.setPicture(o.streamWidth, o.streamHeight);
         dock.setSides(o.split == null ? null : o.split.names, o.split == null ? 0 : o.split.shown, this::showOtherSide);
-        String[] header = target == Page.MAIN ? header(o) : null;
-        dock.setHeading(target == Page.EDITOR ? activity.getString(shortcutsPage.editorHeading())
-                : header != null ? header[0] : activity.getString(StreamMenuCatalog.heading(target, o)));
-        dock.setSubtitle(header == null ? null : header[1]);
-        if (model == null) more = false;
-        dock.setLevel(target != Page.MAIN || more ? this::back : null, target == Page.MAIN, more);
-        ControlCenterModel.Page shown = model == null ? null : pageOf(module);
-        if (target == Page.MAIN && model != null && !more) modulePage.renderPrimary(model.primary, o, offered, labels, caps);
-        else if (target == Page.MAIN && shown != null) modulePage.render(shown, o, offered, labels, saved, caps);
-        else if (target == Page.MAIN) renderWithoutModel(offered, o, refused);
+        String[] header = header(target, o);
+        dock.setHeading(header[0]);
+        dock.setSubtitle(header[1]);
+        dock.setLevel(target != Page.MAIN || at != At.ROW ? this::back : null, target != Page.MAIN ? ControlCenterDock.Level.PAGE
+                : at == At.MODULES ? ControlCenterDock.Level.MODULES : at == At.MODULE || model == null ? ControlCenterDock.Level.MODULE
+                : ControlCenterDock.Level.LINE);
+        if (target == Page.MAIN && model == null) renderWithoutModel(offered, o, refused);
+        else if (target == Page.MAIN && at == At.ROW) linePage.render(o, offered, model, labels, caps);
+        else if (target == Page.MAIN && at == At.SLIDER) linePage.renderPicture(o, offered, model, labels, caps);
+        else if (target == Page.MAIN && at == At.MODULE) modulePage.render(pageOf(module), o, offered, labels, saved, caps);
+        else if (target == Page.MAIN) dock.showModules();
         else if (target == Page.SHORTCUTS) failure = shortcutsPage.renderShortcuts();
         else if (target == Page.EDITOR) failure = shortcutsPage.renderEditor();
         else if (target == Page.OVERLAY) renderOverlay(o);
         else renderList(nativePage(o));
         if (target == Page.NATIVE) addNativeFacts(o);
-        addFooter(offered, model == null ? FALLBACK_FOOTER : model.footer, labels, o.disconnectQuits);
+        if (target == Page.MAIN && at == At.SLIDER) {
+            // Undo and Done stand where the ways out do; Back returns to the row that has those.
+            dock.setPrimary(null);
+        } else {
+            addFooter(offered, model == null ? FALLBACK_FOOTER : model.footer, labels, o.disconnectQuits);
+        }
+        dock.fitLine();
+        if (target == Page.MAIN && at == At.ROW && model != null && o.mediaStream()) rows.put(Item.OVERLAY_PAGE, dock.line().pill.facts);
         dock.focusFirstAction();
+        if (target == Page.MAIN && at == At.SLIDER) linePage.focusSlider();
         StepSlider slider = modulePage.bitrateSlider() != null ? modulePage.bitrateSlider() : modulePage.volumeSlider();
         if (focusSlider && slider != null && !slider.isInTouchMode()) {
             slider.requestFocus();
@@ -726,6 +784,42 @@ public final class StreamMenu {
             MaterialButton focused = focus == null ? null : rows.get(focus);
             if (focused != null && !focused.isInTouchMode()) focused.requestFocus();
         }
+    }
+
+    private List<String> modulesOf(List<Entry> offered, Options o) {
+        List<String> found = new ArrayList<>();
+        if (model != null) {
+            for (String key : ControlCenterModel.MODULES) {
+                if (StreamMenuModulePage.shows(pageOf(key), offered, o)) found.add(key);
+            }
+        }
+        if (found.isEmpty()) found.add(ControlCenterModel.QUICK);
+        return found;
+    }
+
+    private void setModules(List<String> found) {
+        modules = found;
+        if (!modules.contains(module)) module = modules.get(0);
+    }
+
+    // The title and the line under it: the game, More or the module, over the stream's mode; a page a level down has its own name.
+    private String[] header(Page target, Options o) {
+        if (target == Page.EDITOR) return new String[] {activity.getString(shortcutsPage.editorHeading()), null};
+        if (target != Page.MAIN) return new String[] {activity.getString(StreamMenuCatalog.heading(target, o)), null};
+        String[] header = header(o);
+        int name = at == At.MODULES ? R.string.stream_tile_more : at == At.MODULE ? ControlCenterCards.label(module) : 0;
+        return name == 0 ? header : new String[] {activity.getString(name), header[1]};
+    }
+
+    // What a module says of the stream on its tile: only what this device or the PC really reported.
+    private Map<String, CharSequence> states(Options o) {
+        Map<String, CharSequence> states = new java.util.HashMap<>();
+        if (o.mediaStream()) states.put(ControlCenterModel.PICTURE, linePage.rate(o));
+        if (o.streamVolumeChange != null || o.streamAudioMuted) states.put(ControlCenterModel.AUDIO, StreamMenuLinePage.volume(activity, o));
+        if (o.quickSuspendPaused) states.put(ControlCenterModel.POWER, activity.getString(R.string.console_badge_suspended));
+        if (o.padPresetSwitch != null) states.put(ControlCenterModel.CONTROLLER, o.activePadPresetName);
+        states.put(ControlCenterModel.SPLIT, ControlCenterCards.switchState(activity, o.split != null));
+        return states;
     }
 
     // A module this client alone has something for, such as the volume on Audio, has no page in the model.
@@ -769,10 +863,15 @@ public final class StreamMenu {
      */
     public void showBitrate(int kbps, boolean usable) {
         modulePage.showBitrate(kbps, usable);
+        linePage.showBitrate(kbps, usable);
     }
 
     public void refreshBitrate() {
-        if (modulePage.bitrateSlider() != null && dock.isShowing()) modulePage.refreshBitrate(options.get(), true);
+        if (!dock.isShowing()) return;
+        Options o = options.get();
+        if (modulePage.bitrateSlider() != null) modulePage.refreshBitrate(o, true);
+        else if (dock.line() != null && linePage.matches(o)) linePage.refresh(o);
+        else if (dock.line() != null) refresh();
     }
 
     /** The tile under the slider says whether the next streams start with the bitrate the player set. */
@@ -782,7 +881,12 @@ public final class StreamMenu {
 
     /** The bitrate slider of the page that shows; null when it has none. */
     StepSlider bitrateSlider() {
-        return modulePage.bitrateSlider();
+        return linePage.slider() != null ? linePage.slider() : modulePage.bitrateSlider();
+    }
+
+    /** The first page's slider with its steps, or null while it is a row of tiles. */
+    ControlCenterTrack track() {
+        return linePage.track();
     }
 
     TileGrid.Tile startBitrateTile() {
@@ -827,6 +931,11 @@ public final class StreamMenu {
             if (disconnectQuits && (entry.item == Item.QUIT_GAME || entry.item == Item.CLOSE_GAME)) {
                 // Both buttons would quit the game. Keep the explicit controller
                 // shortcut available without repeating the action in the footer.
+                entries.add(entry);
+                continue;
+            }
+            if (page == Page.MAIN && at == At.MODULES) {
+                // The modules' grid leaves them to the row it came from; their controller buttons work.
                 entries.add(entry);
                 continue;
             }
@@ -878,6 +987,8 @@ public final class StreamMenu {
             return page != Page.EDITOR && showOtherSide();
         }
         if (page != Page.MAIN || model == null) return false;
+        // The slider's one shortcut; the tiles the buttons run are on the row behind it.
+        if (at == At.SLIDER) return keyCode == android.view.KeyEvent.KEYCODE_BUTTON_X && linePage.undo();
         String key;
         switch (keyCode) {
             case android.view.KeyEvent.KEYCODE_BUTTON_Y: key = "y"; break;
@@ -889,9 +1000,9 @@ public final class StreamMenu {
         try {
             ControlCenterModel.Place place = model.hotkey(key);
             if (place != null) {
-                if (!more) {
+                if (at == At.ROW) {
                     Entry action = StreamMenuCatalog.find(entries, model.buttons.get(key));
-                    if (action != null && rows.get(action.item) != null) {
+                    if (action != null && linePage.shows(rows.get(action.item))) {
                         rows.get(action.item).performClick();
                         return true;
                     }
@@ -928,7 +1039,7 @@ public final class StreamMenu {
         Split split = options.get().split;
         if (split == null) return false;
         Haptics.feedback(dock.panel(), Haptics.Event.CONFIRM);
-        split.showOther.accept(more ? module : null);
+        split.showOther.accept(at == At.MODULE ? module : null);
         return true;
     }
 
@@ -1020,15 +1131,23 @@ public final class StreamMenu {
         if (page != Page.MAIN || !dock.isShowing()) return;
         Options o = options.get();
         List<Entry> currentOffered = offered(o);
-        StepSlider slider = modulePage.bitrateSlider();
+        StepSlider slider = bitrateSlider();
         StepSlider volSlider = modulePage.volumeSlider();
         boolean sliding = (slider != null && (slider.isTouching() || slider.isPressed()))
                 || (volSlider != null && (volSlider.isTouching() || volSlider.isPressed()));
-        if (StreamMenuCatalog.items(currentOffered).equals(offeredItems)
-                && (more ? modulePage.notesMatch(module, o) : modulePage.primaryNotesMatch(o))) {
+        // A second monitor or the privacy curtain brings a module without an item of its own.
+        List<String> found = modulesOf(currentOffered, o);
+        if (StreamMenuCatalog.items(currentOffered).equals(offeredItems) && (onLine() || found.equals(modules))
+                && (model == null || (onLine() ? linePage.matches(o) : at == At.MODULES || modulePage.notesMatch(module, o)))) {
+            setModules(found);
             if (!sliding) refreshToggles(currentOffered);
             showHeader(o);
-            if (!more) return;
+            if (at == At.MODULES) dock.setModules(modules, module, states(o));
+            if (onLine() && model != null) {
+                linePage.refresh(o);
+                dock.setPicture(o.streamWidth, o.streamHeight);
+            }
+            if (at != At.MODULE) return;
             modulePage.showEncoderLoad(o.encoderLoad);
             modulePage.refreshBitrate(o, false);
             if (ControlCenterModel.QUICK.equals(module)) modulePage.showColours(o);
@@ -1038,10 +1157,10 @@ public final class StreamMenu {
             if (ControlCenterModel.PC.equals(module)) modulePage.showPrivacyCurtain(o);
         } else if (!sliding) {
             int scrollY = view.scroll().getScrollY();
-            boolean onRail = dock.railFocused();
+            String onModule = dock.focusedModule();
             boolean focusSlider = (slider != null && slider.hasFocus()) || (volSlider != null && volSlider.hasFocus());
             render(page, o, focusSlider ? null : currentFocusedItem(), focusSlider);
-            if (onRail) dock.focusRail();
+            if (onModule != null) dock.focusModule(onModule);
             view.scroll().scrollTo(0, scrollY);
             view.scroll().post(() -> view.scroll().scrollTo(0, scrollY));
         }
@@ -1053,7 +1172,7 @@ public final class StreamMenu {
      */
     public void refreshDvr(StreamMenuDvrSection dvr) {
         if (page != Page.MAIN || !dock.isShowing() || dvr == null) return;
-        if (!more || !ControlCenterModel.CLIPS.equals(module)) return;
+        if (at != At.MODULE || !ControlCenterModel.CLIPS.equals(module)) return;
         if (modulePage.dvrStructureMatches(dvr)) {
             modulePage.showDvr(dvr);
         } else {
@@ -1071,7 +1190,7 @@ public final class StreamMenu {
 
     // The title and mode line as render sets them; the title is set again only when it changed.
     private void showHeader(Options o) {
-        String[] header = header(o);
+        String[] header = header(page, o);
         if (!android.text.TextUtils.equals(dock.heading(), header[0])) dock.setHeading(header[0]);
         CharSequence wantedSub = header[1] != null ? header[1] : "";
         if (!android.text.TextUtils.equals(dock.subtitle().getText(), wantedSub)) dock.setSubtitle(header[1]);
@@ -1084,17 +1203,17 @@ public final class StreamMenu {
 
     /** The line saying the host's audio settings could not be read, or null when the page has none. */
     public TextView audioNote() {
-        return modulePage.audioNote();
+        return linePage.audioNote() != null ? linePage.audioNote() : modulePage.audioNote();
     }
 
-    /** Quick's line with what the stream said when it started; null without one or on another page. */
+    /** The first page's and Quick's line with what the stream said when it started; null without one or on another page. */
     public TextView launchNotice() {
-        return modulePage.launchNotice();
+        return linePage.launchNotice() != null ? linePage.launchNotice() : modulePage.launchNotice();
     }
 
     /** The line with what is wrong with the stream right now, or null when the page has none. */
     public TextView problems() {
-        return modulePage.problems();
+        return linePage.problems() != null ? linePage.problems() : modulePage.problems();
     }
 
     /** The lines about the picture's colours on Quick, and under each its button, or null where it has none. */
@@ -1128,14 +1247,27 @@ public final class StreamMenu {
     private void choose(Entry entry) {
         Haptics.feedback(dock.panel(), entry.checked != null && !entry.opensPage() ? Haptics.Event.TOGGLE : Haptics.Event.CONFIRM);
         if (entry.item == Item.MORE) {
-            select(module);
-            MaterialButton last = session == null ? null : rows.get(session.focused);
-            dock.setStartFocus(last);
-            if (last != null && !last.isInTouchMode()) last.requestFocus();
+            at = At.MODULES;
+            returnTo = Item.MORE;
+            render(Page.MAIN, options.get(), null, false);
             return;
         }
-        if (model != null && !more && page == Page.MAIN && (entry.item == Item.BITRATE || entry.item == Item.RATE_CHANGE)) {
-            openQuality(entry.item);
+        if (entry.item == Item.PICTURE) {
+            returnTo = Item.PICTURE;
+            select(ControlCenterModel.PICTURE);
+            return;
+        }
+        if (model != null && at == At.ROW && page == Page.MAIN && (entry.item == Item.BITRATE || entry.item == Item.RATE_CHANGE)) {
+            Options now = options.get();
+            if (StreamMenuLinePage.editable(now)) {
+                // One slider in the row's place, over the running game. Undo goes back to what is set now.
+                linePage.remember(now);
+                returnTo = entry.item;
+                at = At.SLIDER;
+                render(Page.MAIN, now, null, false);
+            } else {
+                openQuality(entry.item);
+            }
             return;
         }
         if (entry.opensPage()) {
@@ -1146,6 +1278,7 @@ public final class StreamMenu {
         if (entry.keepsMenuOpen()) {
             Options updated = options.get();
             refreshToggles(offered(updated));
+            if (dock.line() != null) linePage.refresh(updated);
             if (entry.item == Item.STREAM_MUTE) modulePage.showLocalAudio(updated, false);
             else if (entry.item == Item.PRIVACY_CURTAIN) modulePage.showPrivacyCurtain(updated);
         }
@@ -1156,7 +1289,7 @@ public final class StreamMenu {
         for (Entry entry : currentOffered) {
             if (entry.section == Section.SESSION && entry.destructive) continue;
             MaterialButton button = rows.get(entry.item);
-            if (entry.checked == null || button == null || modulePage.refresh(entry, button)) continue;
+            if (entry.checked == null || button == null || linePage.refresh(entry, button) || modulePage.refresh(entry, button)) continue;
             // Without the model's page a switch keeps this client's own words.
             boolean checked = Boolean.TRUE.equals(entry.checked);
             CharSequence state = ControlCenterCards.switchState(activity, checked);

@@ -243,6 +243,7 @@ final class GameMenuActions {
         if (clamped > 0 && game.localStreamMuted) {
             game.localStreamMuted = false;
         }
+        game.lifecycle.silenceControllerSpeaker();
         com.limelight.binding.audio.AndroidAudioRenderer audio = game.audioRenderer;
         if (audio != null) {
             audio.setLocalVolume(clamped / 100f);
@@ -253,6 +254,7 @@ final class GameMenuActions {
     /** Toggles client-side local stream mute without touching host-side volume. */
     void toggleLocalStreamMute() {
         game.localStreamMuted = !game.localStreamMuted;
+        game.lifecycle.silenceControllerSpeaker();
         com.limelight.binding.audio.AndroidAudioRenderer audio = game.audioRenderer;
         if (audio != null) {
             audio.setLocalMuted(game.localStreamMuted);
@@ -293,8 +295,7 @@ final class GameMenuActions {
                     ? renderView.getSurfaceView().getHolder().getSurface() : null;
             android.view.Surface target = fallback != null && source != fallback && (source == null || !source.isValid())
                     ? fallback : source;
-            android.view.TextureView textureView = renderView != null ? renderView.getTextureView() : null;
-            StreamScreenshot.capture(game, target, renderer, textureView, size[0], size[1], appLabel, current,
+            StreamScreenshot.capture(game, target, renderer, size[0], size[1], appLabel, current,
                 new StreamScreenshot.Callback() {
                     private boolean captured;
 
@@ -344,6 +345,11 @@ final class GameMenuActions {
             com.limelight.binding.input.KeyboardShortcuts.save(game, shortcuts);
         }
 
+        @Override public void send(com.limelight.binding.input.KeyboardShortcuts.Shortcut saved) {
+            game.streamMenuAction = () -> game.keyboardInput.sendMenuShortcut(saved);
+            if (streamMenuSheet != null) streamMenuSheet.sheet().dismiss();
+        }
+
         @Override public void send(int[] keys) {
             game.streamMenuAction = () -> game.keyboardInput.sendMenuShortcut(keys);
             if (streamMenuSheet != null) streamMenuSheet.sheet().dismiss();
@@ -364,6 +370,7 @@ final class GameMenuActions {
         if (!game.foreground || !game.connected || game.streamMenu != null) {
             return;
         }
+        game.keyboardInput.cancelShortcutReleases();
         if (splitSide() != null && !splitSide().splitStage.ready()) {
             SplitStage stage = splitSide().splitStage;
             if (!stage.opening()) stage.with(() -> {
@@ -459,6 +466,8 @@ final class GameMenuActions {
                 && (game.decoderRenderer.getActiveVideoFormat() & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0;
         options.bitrateLimitKbps = game.adaptation.bitrateLimitKbps();
         options.bitrateChange = game.adaptation::applyBitrateFromMenu;
+        options.bitrateBusy = game.adaptation.bitrateBusy();
+        options.bitrateRestore = game.adaptation::restoreLiveBitrate;
         options.startBitrateText = game.adaptation::startBitrateText;
         options.startBitrateKeep = game.adaptation::keepStartBitrate;
         options.bitrateWaiting = game.adaptation.bitrateWaiting();
@@ -539,6 +548,7 @@ final class GameMenuActions {
         options.keyboardKeysShown = game.keyboardInput.isKeyboardOverlayVisible();
         options.scalingAvailable = game.videoOutput.canScaleLive();
         options.deviceFrameGeneration = splitSide() == null;
+        options.deviceFrameGenerationChoice = game.prefConfig.frameGeneration;
         options.picturePositionAvailable = game.safeArea.applies();
         options.flipAvailable = game.safeArea.canFlip();
         options.zoomEnabled = game.desktopGestures != null && game.desktopGestures.enabled();
@@ -624,7 +634,6 @@ final class GameMenuActions {
             case HEADPHONE_SURROUND: hostActions.toggleHostAudio(com.limelight.nativeapi.NativeCapabilities.HEADPHONE_SURROUND); return true;
             case PRIVACY_CURTAIN: hostActions.cyclePrivacyCurtain(); return true;
             case STREAM_MUTE: toggleLocalStreamMute(); return true;
-            case FRAME_GENERATION: hostActions.frameGeneration.toggle(); return true;
             default: return false;
         }
     }
@@ -654,15 +663,12 @@ final class GameMenuActions {
             case GAME_CONTROLS: action = game.gameTouchControls == null ? null : game.gameTouchControls::showMenu; break;
             case KEYBOARD_KEYS: action = game.keyboardInput::toggleKeyboardOverlay; break;
             case VIDEO_SCALING: action = game.videoOutput::showVideoScalingDialog; break;
-            case DEVICE_FRAME_GENERATION: action = game.deviceFrameGeneration::showDialog; break;
+            case DEVICE_FRAME_GENERATION: action = game.deviceFrameGeneration::showMethodDialog; break;
+            case FRAME_GENERATION: action = game.deviceFrameGeneration::showUnifiedDialog; break;
             case PICTURE_POSITION: action = () -> showStreamDialog(game.safeArea.createPositionDialog()); break;
             case FLIP_SCREEN: action = () -> game.safeArea.flip(game.externalPresentation != null); break;
             case MAGNIFIER: action = game.magnifier::toggle; break;
-            case ZOOM: action = game.videoOutput::toggleDesktopZoom; break;
-            case ZOOM_RESET: action = () -> {
-                game.desktopGestures.reset();
-                if (game.trackpadPointer != null) game.trackpadPointer.syncCursor();
-            }; break;
+            case ZOOM: action = game.videoOutput::showDesktopZoomMenu; break;
             case PICTURE_IN_PICTURE: action = game.videoOutput::enterPictureInPictureNow; break;
             case VIDEO_OUTPUT: action = game.videoOutput::showVideoOutputDialog; break;
             case BITRATE: action = game.adaptation::showBitrateDialog; break;
@@ -675,8 +681,6 @@ final class GameMenuActions {
             case USB_DEVICES: action = hostActions::showUsbDevices; break;
             case CONTROLLER_SETTINGS: action = hostActions::showControllerSettings; break;
             case GUESTS: action = () -> { if (game.streamGuests != null) game.streamGuests.showGuests(); }; break;
-            case IMAGE_CLIPBOARD_SEND: action = () -> transferClipboardImage(true); break;
-            case IMAGE_CLIPBOARD_RECEIVE: action = () -> transferClipboardImage(false); break;
             case FILES: action = hostActions::showFiles; break;
             case HOST_WEB_UI: action = hostActions::showHostWebUi; break;
             case HOST_STATUS: action = hostActions::refreshHostStatus; break;

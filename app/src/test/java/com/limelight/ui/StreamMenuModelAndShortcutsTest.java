@@ -285,8 +285,8 @@ public class StreamMenuModelAndShortcutsTest {
             state.zoomEnabled = state.pictureInPicture = state.scalingAvailable = true;
             StreamMenu menu = new StreamMenu(activity, () -> state, item -> { }, null, new SavedShortcuts());
             menu.show();
-            for (StreamMenu.Item item : new StreamMenu.Item[] {MOUSE_CURSOR, KEYBOARD_KEYS, MIC_BUTTON, MENU_BUTTON, ZOOM_RESET, PICTURE_IN_PICTURE,
-                    HOST_MENU, IMAGE_CLIPBOARD_SEND, IMAGE_CLIPBOARD_RECEIVE, RECONNECT, END_HOST_SESSION}) {
+            for (StreamMenu.Item item : new StreamMenu.Item[] {MOUSE_CURSOR, KEYBOARD_KEYS, MIC_BUTTON, MENU_BUTTON, PICTURE_IN_PICTURE,
+                    HOST_MENU, CLIPBOARD_SEND, CLIPBOARD_RECEIVE, RECONNECT, END_HOST_SESSION}) {
                 com.google.android.material.button.MaterialButton view = menu.reveal(item);
                 assertTrue(item + " is a tile", view instanceof TileGrid.Tile);
                 assertSame(item + " stands with the others", menu.grid(), view.getParent());
@@ -318,6 +318,11 @@ public class StreamMenuModelAndShortcutsTest {
                 List<StreamMenu.Item> chosen = new ArrayList<>();
                 StreamMenu menu = new StreamMenu(activity, () -> state, chosen::add);
                 menu.show();
+                assertEquals("the row ends with the same two", Arrays.asList(menu.row(DISCONNECT), menu.row(quit)),
+                        menu.sheet().line().endTiles().subList(menu.sheet().line().endTiles().size() - 2, menu.sheet().line().endTiles().size()));
+                assertNull(menu.row(END_HOST_SESSION));
+                menu.row(StreamMenu.Item.MORE).performClick();
+                menu.sheet().railEntry(menu.module()).performClick();
                 android.view.ViewGroup footer = (android.view.ViewGroup) menu.row(DISCONNECT).getParent();
                 assertTrue(footer instanceof ActionSheet.FooterBar);
                 assertSame(footer, menu.row(quit).getParent());

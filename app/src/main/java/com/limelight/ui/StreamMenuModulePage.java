@@ -201,9 +201,9 @@ final class StreamMenuModulePage {
                 && keepPlaying == (keepPlayingTile != null) && call == (callNote != null);
     }
 
-    private static String frameGeneration(String module, Options o) {
-        return ControlCenterModel.PICTURE.equals(module) && o.role == com.limelight.nvstream.http.NvApp.Role.STREAM
-                && o.frameGeneration != null ? o.frameGeneration.rowsKey() : null;
+    private String frameGeneration(String module, Options o) {
+        return ControlCenterModel.PICTURE.equals(module)
+                ? StreamMenuFrameGeneration.unifiedRowsKey(activity, o) : null;
     }
 
     // The same number of lines with a button under the same ones: showColours changes them in place.
@@ -261,34 +261,6 @@ final class StreamMenuModulePage {
         String id = StreamMenuCatalog.id(entry.item);
         // A card says it in the short words both apps share; an item the model names no tile for keeps this client's.
         return labels.containsKey(id) ? StreamMenuCatalog.label(activity, labels, id) : activity.getString(entry.label);
-    }
-
-    /** The small first page reuses the full menu's actions, including their live state and controller labels. */
-    void renderPrimary(List<StreamMenuModel.Cell> primary, Options o, List<Entry> offered,
-                       Map<String, String> labels, boolean capsShown) {
-        if (o.problems != null) problems = view.addProblem(o.problems);
-        if (!android.text.TextUtils.isEmpty(o.launchNotice)) launchNotice = view.addNotice(R.drawable.ic_info, o.launchNotice);
-        if (o.role == com.limelight.nvstream.http.NvApp.Role.STREAM && o.hostAudioUnread) {
-            audioNote = view.addNote(view.addGroup(), activity.getString(R.string.stream_audio_unread), false);
-        }
-        grid = view.addCardGrid();
-        for (StreamMenuModel.Cell cell : primary) {
-            Entry entry = StreamMenuCatalog.find(offered, cell.id);
-            if (entry != null) grid.addView(card(entry, name(entry, labels), cell.on, cell.hotkey, capsShown));
-        }
-        Entry more = StreamMenuCatalog.action(Section.QUICK, Item.MORE, R.string.stream_tile_more, R.drawable.ic_glass_more);
-        grid.addView(card(more, activity.getString(more.label), null, null, capsShown));
-        MaterialButton first = (MaterialButton) grid.getChildAt(0);
-        // A stream with no input or media must never start on a way to interrupt it.
-        view.setFirstAction(!primary.isEmpty() && "reconnect".equals(primary.get(0).id)
-                ? (MaterialButton) grid.getChildAt(grid.getChildCount() - 1) : first);
-    }
-
-    boolean primaryNotesMatch(Options o) {
-        return (o.role == com.limelight.nvstream.http.NvApp.Role.STREAM && o.hostAudioUnread) == (audioNote != null)
-                && android.text.TextUtils.equals(o.problems, problems == null ? null : problems.getText())
-                && android.text.TextUtils.equals(android.text.TextUtils.isEmpty(o.launchNotice) ? null : o.launchNotice,
-                launchNotice == null ? null : launchNotice.getText());
     }
 
     void render(ControlCenterModel.Page page, Options o, List<Entry> offered, Map<String, String> labels,
@@ -370,7 +342,9 @@ final class StreamMenuModulePage {
         for (String id : page.rows) {
             Entry entry = StreamMenuCatalog.find(offered, id);
             // On a side of a split screen the page has the choices themselves (addSplit).
-            if (entry == null || (entry.item == Item.SPLIT_SCREEN && o.split != null)) continue;
+            // Frame generation draws its unified group (source, sub-choices, notes) in addUnifiedRows.
+            if (entry == null || (entry.item == Item.SPLIT_SCREEN && o.split != null)
+                    || entry.item == Item.FRAME_GENERATION) continue;
             if (StreamMenuCatalog.isTile(entry)) {
                 TileGrid.Tile card = card(entry, activity.getString(entry.label), entry.checked, null, capsShown);
                 grid.addView(card);
@@ -450,7 +424,7 @@ final class StreamMenuModulePage {
         }
         addStatus(page, o, offered, status, labels);
         frameGenerationShown = frameGeneration(page.module, o);
-        if (frameGenerationShown != null) o.frameGeneration.addRows(view, host);
+        if (frameGenerationShown != null) StreamMenuFrameGeneration.addUnifiedRows(activity, view, host, o);
         if (ControlCenterModel.SPLIT.equals(page.module) && o.split != null) addSplit(o.split, capsShown);
         if (ControlCenterModel.PICTURE.equals(page.module) && o.encoderLoad != null) {
             encoderLoad = view.addNotice(R.drawable.ic_speed, activity.getString(R.string.hardware_gpu_encoder, o.encoderLoad));
