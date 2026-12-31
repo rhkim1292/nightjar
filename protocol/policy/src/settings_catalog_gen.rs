@@ -4,9 +4,9 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 236;
+pub const ANDROID_SETTING_COUNT: usize = 241;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 203;
+pub const DESKTOP_SETTING_COUNT: usize = 211;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -403,6 +403,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "layer",
     },
     SharedSetting {
+        android_key: "checkbox_osc_below",
+        desktop_key: "osc_below",
+        tier: "main",
+        scope: "layer",
+    },
+    SharedSetting {
         android_key: "checkbox_keyboard_follows_text_fields",
         desktop_key: "keyboard_follows_text_fields",
         tier: "more",
@@ -531,6 +537,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "list_gamepad_menu_combo",
         desktop_key: "gamepad_menu_combo",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "control_center_favorites",
+        desktop_key: "control_center_favorites",
         tier: "more",
         scope: "global",
     },
@@ -920,6 +932,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "global",
     },
     SharedSetting {
+        android_key: "checkbox_beta_releases",
+        desktop_key: "beta_releases",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
         android_key: "checkbox_small_icon_mode",
         desktop_key: "home_card_size",
         tier: "more",
@@ -1075,6 +1093,7 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ),
     ("controllers", &["gamepad", "multiplayer", "second player", "local coop"]),
     ("controller_button_mapping", &["remap", "rebind", "back buttons", "paddles", "swap buttons"]),
+    ("cover_controls", &["rear triggers", "foldable", "back buttons"]),
     ("controller_test", &["controller not working", "button test"]),
     (
         "checkbox_show_onscreen_controls",
@@ -1104,6 +1123,7 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ),
     ("list_gamepad_menu_combo", &["button combo"]),
     ("controller_shortcut_combos", &["button combo", "key combo", "windows key"]),
+    ("control_center_favorites", &["pins", "compact", "favorites"]),
     ("list_guide_menu_hold", &["button combo", "ps button"]),
     ("seekbar_mouse_speed", &["mouse sensitivity", "cursor speed", "pointer speed", "dpi"]),
     ("checkbox_local_mouse_cursor", &["mouse lag", "invisible cursor", "two cursors"]),
@@ -1166,6 +1186,7 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ("list_open_on_start", &["autostart", "skip home", "open game directly", "console mode"]),
     ("pin_lock", &["password", "parental control", "kids", "child lock"]),
     ("backup_and_sync", &["export settings", "new phone", "import"]),
+    ("checkbox_beta_releases", &["prerelease", "preview", "nightly", "release candidate"]),
     ("list_ui_scale", &["small text", "font size", "text size", "bigger"]),
     ("list_reduce_motion", &["animations", "motion sickness"]),
     ("gpu_driver", &["turnip", "adreno", "mesa"]),
@@ -1195,6 +1216,7 @@ pub const DESKTOP_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ("play_audio_on_host", &["no sound on pc", "mute pc", "pc speakers", "sound on both"]),
     ("audio_passthrough", &["dolby", "dts", "atmos", "av receiver", "soundbar"]),
     ("sound_buffer", &["sound buffer", "crackle", "stutter", "audio delay"]),
+    ("sound_period", &["crackle", "stutter", "audio delay", "audio latency"]),
     ("window_mode", &["full screen", "borderless", "exclusive fullscreen", "windowed"]),
     (
         "video_scaling",
@@ -1234,14 +1256,18 @@ pub const DESKTOP_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ),
     ("gamepad_menu_combo", &["button combo"]),
     ("controller_mouse", &["controller as mouse", "mouse with stick", "virtual mouse"]),
+    ("control_center_favorites", &["pins", "compact", "favorites"]),
     ("gamepad_touchpad_as_mouse", &["controller as mouse", "ps5 touchpad"]),
     ("deadzone", &["stick drift", "deadzone", "joystick"]),
     ("rumble_feel", &["rumble", "haptics", "force feedback"]),
     ("background_controllers", &["alt tab", "unfocused window"]),
+    ("local_steam_buttons", &["steam button", "quick access", "steam menu", "guide button"]),
+    ("steam_controller_direct", &["steam input", "back grips", "trackpads", "double input"]),
     ("decoder", &["hardware decoding", "software decoding", "gpu decoding"]),
     ("renderer", &["vulkan", "directx", "d3d11", "metal"]),
     ("graphics_card", &["gpu", "integrated graphics", "dedicated gpu", "laptop graphics"]),
     ("amd_low_latency_decode", &["amd", "battery", "power", "lowlatencydec", "vcn"]),
+    ("amd_stable_clocks", &["amd", "gpu clocks", "power profile", "decode time"]),
     ("microphone", &["voice chat", "headset", "discord", "talk"]),
     ("mic_echo_cancel", &["hear myself", "feedback"]),
     ("mic_noise_suppression", &["background noise", "fan noise", "keyboard noise"]),
@@ -1288,6 +1314,7 @@ pub const DESKTOP_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ("ui_zoom", &["small text", "font size", "text size", "bigger"]),
     ("theme", &["dark mode", "light mode", "oled black", "colors"]),
     ("reduce_motion", &["animations", "motion sickness"]),
+    ("beta_releases", &["prerelease", "preview", "nightly", "release candidate"]),
     ("wake_relay", &["relay", "wake from away"]),
     ("minimize_to_tray", &["background", "close to tray"]),
     ("pointer_region_lock", &["mouse leaves window", "second monitor", "confine cursor"]),

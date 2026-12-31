@@ -826,6 +826,26 @@ pub(super) fn draw_controls_sections(
             )
         },
     );
+    if (crate::platform_hooks::hooks().sound_period)() {
+        rows.applies(!s.mute_audio, || not_used_with(tr("Mute audio")));
+        setting_row(
+            ui,
+            s,
+            rows,
+            &["sound_period"],
+            "Sound output delay",
+            "Short brings the sound about 5 ms sooner. Normal helps if it crackles. Automatic picks what suits this system. Applies to the next stream.",
+            |ui, s| {
+                widgets::choice(
+                    ui,
+                    "sound-period",
+                    &mut s.sound_period,
+                    crate::config::SoundPeriod::ALL,
+                    |v| tr(v.label()),
+                )
+            },
+        );
+    }
 
     rows.section(ui, en("Streaming"));
     let modes = super::tv::overlay_modes(tv);
@@ -1250,6 +1270,23 @@ pub(super) fn draw_controls_sections(
                 })
             },
         );
+        rows.action("plugins");
+        setting_row(
+            ui,
+            s,
+            rows,
+            &[],
+            crate::ui::plugins::TITLE,
+            nightjar_desktop_config::plugin_text::SUBTITLE,
+            |ui, _| {
+                let button = quiet_button(ui, "Open");
+                if button.clicked() {
+                    open_page = Some(Screen::Plugins);
+                }
+                links.push(("plugins-link", button.clone()));
+                button
+            },
+        );
         setting_row(
             ui,
             s,
@@ -1278,13 +1315,9 @@ pub(super) fn draw_controls_sections(
             rows,
             &["open_on_start", "console_home"],
             "Startup screen",
-            if super::tv::starts_games(tv) {
-                en(
-                    "Choose what opens at launch: Home, PC list, or a cancelable 3-second countdown to launch your last or favorite game.",
-                )
-            } else {
-                en("Choose what opens at launch: Home with your games, or the list of your PCs.")
-            },
+            en(
+                "Choose what opens at launch: Home, PC list, or a cancelable 3-second countdown to launch your last or favorite game.",
+            ),
             |ui, s| {
                 let current = start_screen(s);
                 let mut choice = current;
@@ -1294,9 +1327,7 @@ pub(super) fn draw_controls_sections(
                     .show_ui(ui, |ui| {
                         // A chosen game is on the list once a game was chosen.
                         for each in StartScreen::ALL.into_iter().filter(|each| match each {
-                            StartScreen::Home | StartScreen::Pcs => true,
-                            _ if !super::tv::starts_games(tv) => false,
-                            StartScreen::Last => true,
+                            StartScreen::Home | StartScreen::Pcs | StartScreen::Last => true,
                             StartScreen::Chosen => {
                                 open_game.is_some() || current == StartScreen::Chosen
                             }
@@ -1459,6 +1490,15 @@ pub(super) fn draw_controls_sections(
                 "Check for updates automatically at startup without installing anything on its own.",
                 |ui, s| toggle(ui, &mut s.check_updates),
             );
+            setting_row(
+                ui,
+                s,
+                rows,
+                &["beta_releases"],
+                "Beta releases",
+                "Get new versions sooner, about every day. They can have bugs.",
+                |ui, s| toggle(ui, &mut s.beta_releases),
+            );
         }
         if let Some(on) = ctx.sign_in {
             rows.action("sign_in");
@@ -1556,7 +1596,7 @@ pub(super) fn draw_controls_sections(
                 |ui, s| {
                     // Both choices in the open, sized as the page's other buttons: no list to
                     // open over the row above.
-                    let gap = space::S;
+                    let gap = crate::theme::plugin_metrics::gap(space::S);
                     let words = |name: &str| {
                         ui.painter()
                             .layout_no_wrap(
@@ -1843,7 +1883,7 @@ fn draw_wake_relay_row(
                     .font(regular(text::LABEL))
                     .color(ON_SURFACE_VARIANT),
             );
-            ui.add_space(space::S);
+            ui.add_space(crate::theme::plugin_metrics::gap(space::S));
             ui.add_enabled_ui(!status.busy, |ui| {
                 if can_reenroll && quiet_button(ui, "Re-enroll").clicked() {
                     commands.push(Command::WakeRelayReenroll);

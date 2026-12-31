@@ -335,6 +335,7 @@ final class GameDetailView {
         known = GameInfoModel.details(found);
         fromSteam = found != null && "steam".equals(found.optString("nightjar_source"));
         renderAbout(activity.model);
+        if (about.plugin != null && about.plugin.wantsSimilar()) activity.similarGames(about.plugin, known);
         if (activity.model != null && found != null && shownComputer != null) renderWords(activity.model);
     }
 
@@ -373,10 +374,9 @@ final class GameDetailView {
 
     // ---- What the page offers ----
 
-    /** The game runs, and the PC lets this device quit games: a friend with an invite can only join one. */
+    /** The game runs, and the PC lets this device quit it: not a friend with an invite, nor a game another device started. */
     private boolean offersEnd(GameDetailModel m) {
-        return m.endAction != GameDetailModel.EndAction.NONE
-                && shownComputer != null && shownComputer.hasPermission(ComputerDetails.PERMISSION_LAUNCH);
+        return m.endAction != GameDetailModel.EndAction.NONE && shownComputer != null && shownComputer.canQuitGame();
     }
 
     /** Update now, for a device that may start games on the PC, as the PC checks too. */
